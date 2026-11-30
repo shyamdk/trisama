@@ -535,6 +535,49 @@ textarea {
   width: 100%;
 }
 
+.gym-score-row {
+  align-items: flex-start;
+}
+
+.gym-score-detail {
+  display: grid;
+  gap: 2px;
+  text-align: right;
+}
+
+.gym-cycle-progress {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gym-cycle-progress.due {
+  color: #b45309;
+}
+
+.gym-status-badge {
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+.gym-status-badge.pending {
+  background: #eef2f6;
+  color: var(--muted);
+}
+
+.gym-status-badge.paid {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.gym-status-badge.due {
+  background: #fef3c7;
+  color: #b45309;
+}
+
 .challenge summary {
   display: flex;
   align-items: center;

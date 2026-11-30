@@ -2912,6 +2912,8 @@ const gymAttendanceMembers = [
   { key: "laya" as const, label: "Laya" },
 ];
 
+const GYM_CLASSES_PER_CYCLE = 12;
+
 function daysInMonthList(year: number, month: number) {
   const totalDays = new Date(year, month, 0).getDate();
   return Array.from({ length: totalDays }, (_, index) => {
@@ -2978,10 +2980,23 @@ function GymAttendanceView({ userId }: { userId: number }) {
   }
 
   async function shareNative() {
+    const shareTitle = `Gym Attendance - ${monthLabel}`;
     try {
-      await navigator.share({ title: `Gym Attendance - ${monthLabel}`, text: monthLabel, url: pdfUrl });
+      const response = await fetch(pdfUrl);
+      const blob = await response.blob();
+      const file = new File([blob], `gym-attendance-${year}-${String(month).padStart(2, "0")}.pdf`, { type: "application/pdf" });
+      const nav = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
+      if (nav.canShare && nav.canShare({ files: [file] })) {
+        await navigator.share({ title: shareTitle, files: [file] } as ShareData);
+        return;
+      }
     } catch {
-      // Share sheet dismissed or unsupported; nothing to do.
+      // Fetching/attaching the file failed or was cancelled; fall back to a link share below.
+    }
+    try {
+      await navigator.share({ title: shareTitle, text: shareTitle, url: pdfUrl });
+    } catch {
+      // Share sheet dismissed or unsupported; nothing more to do.
     }
   }
 
@@ -3021,17 +3036,28 @@ function GymAttendanceView({ userId }: { userId: number }) {
             {!isCurrentMonth && <button className="button secondary" type="button" onClick={jumpToToday}>Today</button>}
           </div>
           <div className="actions">
-            <a className="button" href={pdfUrl} target="_blank" rel="noreferrer">Download PDF</a>
-            <a className="button secondary" href={whatsappUrl} target="_blank" rel="noreferrer">Share on WhatsApp</a>
-            {canNativeShare && <button className="button secondary" type="button" onClick={shareNative}>Share...</button>}
+            <a className="button" href={pdfUrl}>Download PDF</a>
+            {canNativeShare && <button className="button secondary" type="button" onClick={shareNative}>Share PDF...</button>}
+            <a className="button secondary" href={whatsappUrl} target="_blank" rel="noreferrer">Share link via WhatsApp</a>
           </div>
           <div className="score-list">
-            {gymAttendanceMembers.map((member) => (
-              <div className="score-row" key={member.key}>
-                <span>{member.label}</span>
-                <strong>{rows.filter((row) => row[member.key]).length} / {monthDates.length} days</strong>
-              </div>
-            ))}
+            {gymAttendanceMembers.map((member) => {
+              const memberCycles = cycles.filter((cycle) => cycle.member === member.key);
+              const activeCycle = memberCycles.find((cycle) => !cycle.complete);
+              const cycleCount = activeCycle ? activeCycle.count : 0;
+              const duePending = memberCycles.some((cycle) => cycle.complete && !cycle.paid);
+              return (
+                <div className="score-row gym-score-row" key={member.key}>
+                  <span>{member.label}</span>
+                  <span className="gym-score-detail">
+                    <strong>{rows.filter((row) => row[member.key]).length} / {monthDates.length} days this month</strong>
+                    <span className={`gym-cycle-progress${duePending ? " due" : ""}`}>
+                      {duePending ? "Payment due for a completed cycle" : `${cycleCount}/${GYM_CLASSES_PER_CYCLE} classes this cycle`}
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
         <div className="gym-day-list section">
@@ -3089,9 +3115,15 @@ function GymAttendanceView({ userId }: { userId: number }) {
                     headers={["Cycle", "Classes", "Date Range", "Status", "Fee", "Paid"]}
                     rows={memberCycles.map((cycle) => [
                       cycle.cycle_number,
-                      `${cycle.count}/12`,
+                      `${cycle.count}/${GYM_CLASSES_PER_CYCLE}`,
                       cycle.class_dates.length ? `${withDay(cycle.class_dates[0])} to ${withDay(cycle.class_dates[cycle.class_dates.length - 1])}` : "-",
-                      cycle.complete ? "Complete" : "In progress",
+                      !cycle.complete ? (
+                        <span className="gym-status-badge pending">In progress</span>
+                      ) : cycle.paid ? (
+                        <span className="gym-status-badge paid">Paid</span>
+                      ) : (
+                        <span className="gym-status-badge due">Payment due</span>
+                      ),
                       cycle.complete ? `Rs ${cycle.fee_amount.toFixed(0)}` : "-",
                       <label className="checkbox-label">
                         <input
@@ -3100,7 +3132,7 @@ function GymAttendanceView({ userId }: { userId: number }) {
                           checked={cycle.paid}
                           onChange={(event) => togglePaid(member.key, cycle.cycle_number, event.currentTarget.checked)}
                         />{" "}
-                        <span>{cycle.paid ? `Paid${cycle.paid_date ? ` (${cycle.paid_date})` : ""}` : "Unpaid"}</span>
+                        <span>{cycle.paid ? `Paid${cycle.paid_date ? ` (${cycle.paid_date})` : ""}` : "Mark paid"}</span>
                       </label>,
                     ])}
                   />
