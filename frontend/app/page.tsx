@@ -2923,6 +2923,7 @@ function daysInMonthList(year: number, month: number) {
 
 function GymAttendanceView({ userId }: { userId: number }) {
   const today = new Date();
+  const todayIso = isoDate();
   const [year, setYear] = useState(today.getFullYear());
   const [month, setMonth] = useState(today.getMonth() + 1);
   const [rows, setRows] = useState<GymAttendance[]>([]);
@@ -2955,12 +2956,33 @@ function GymAttendanceView({ userId }: { userId: number }) {
   const rowsByDate = useMemo(() => new Map(rows.map((row) => [row.entry_date, row])), [rows]);
   const monthDates = useMemo(() => daysInMonthList(year, month), [year, month]);
   const monthLabel = new Date(year, month - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const isCurrentMonth = year === today.getFullYear() && month === today.getMonth() + 1;
+  const orderedDates = useMemo(() => {
+    if (!isCurrentMonth || !monthDates.includes(todayIso)) return monthDates;
+    return [todayIso, ...monthDates.filter((date) => date !== todayIso)];
+  }, [monthDates, isCurrentMonth, todayIso]);
   const pdfUrl = `${apiBase()}/gym-attendance/pdf?year=${year}&month=${month}&user_id=${userId}`;
+  const shareText = `Gym Attendance - ${monthLabel}\n${pdfUrl}`;
+  const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+  const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
 
   function changeMonth(delta: number) {
     const next = new Date(year, month - 1 + delta, 1);
     setYear(next.getFullYear());
     setMonth(next.getMonth() + 1);
+  }
+
+  function jumpToToday() {
+    setYear(today.getFullYear());
+    setMonth(today.getMonth() + 1);
+  }
+
+  async function shareNative() {
+    try {
+      await navigator.share({ title: `Gym Attendance - ${monthLabel}`, text: monthLabel, url: pdfUrl });
+    } catch {
+      // Share sheet dismissed or unsupported; nothing to do.
+    }
   }
 
   async function saveDay(entryDate: string, patch: Partial<Pick<GymAttendance, "bhumika" | "shyam" | "laya" | "comments">>) {
@@ -2996,7 +3018,12 @@ function GymAttendanceView({ userId }: { userId: number }) {
             <button className="button secondary" type="button" onClick={() => changeMonth(-1)}>&larr; Prev</button>
             <strong>{monthLabel}</strong>
             <button className="button secondary" type="button" onClick={() => changeMonth(1)}>Next &rarr;</button>
+            {!isCurrentMonth && <button className="button secondary" type="button" onClick={jumpToToday}>Today</button>}
+          </div>
+          <div className="actions">
             <a className="button" href={pdfUrl} target="_blank" rel="noreferrer">Download PDF</a>
+            <a className="button secondary" href={whatsappUrl} target="_blank" rel="noreferrer">Share on WhatsApp</a>
+            {canNativeShare && <button className="button secondary" type="button" onClick={shareNative}>Share...</button>}
           </div>
           <div className="score-list">
             {gymAttendanceMembers.map((member) => (
@@ -3007,49 +3034,47 @@ function GymAttendanceView({ userId }: { userId: number }) {
             ))}
           </div>
         </div>
-        <div className="table-wrap section">
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                {gymAttendanceMembers.map((member) => <th key={member.key}>{member.label}</th>)}
-                <th>Comments</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={gymAttendanceMembers.length + 2}>Loading...</td></tr>
-              ) : monthDates.map((entryDate) => {
-                const row = rowsByDate.get(entryDate);
-                return (
-                  <tr key={entryDate}>
-                    <td>{withDay(entryDate)}</td>
-                    {gymAttendanceMembers.map((member) => (
-                      <td key={member.key}>
-                        <input
-                          type="checkbox"
-                          checked={row?.[member.key] ?? false}
-                          onChange={(event) => saveDay(entryDate, { [member.key]: event.currentTarget.checked })}
-                        />
-                      </td>
-                    ))}
-                    <td>
-                      <input
-                        type="text"
-                        className="table-input"
-                        defaultValue={row?.comments ?? ""}
-                        key={row?.comments ?? ""}
-                        onBlur={(event) => {
-                          const value = event.currentTarget.value;
-                          if (value !== (row?.comments ?? "")) saveDay(entryDate, { comments: value || null });
-                        }}
-                      />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="gym-day-list section">
+          {loading ? (
+            <p className="muted">Loading...</p>
+          ) : orderedDates.map((entryDate) => {
+            const row = rowsByDate.get(entryDate);
+            const isToday = entryDate === todayIso;
+            return (
+              <div className={`gym-day-card${isToday ? " today" : ""}`} key={entryDate}>
+                <div className="gym-day-header">
+                  <strong>{withDay(entryDate)}</strong>
+                  {isToday && <span className="gym-today-badge">Today</span>}
+                </div>
+                <div className="gym-toggle-row">
+                  {gymAttendanceMembers.map((member) => {
+                    const checked = row?.[member.key] ?? false;
+                    return (
+                      <button
+                        key={member.key}
+                        type="button"
+                        className={`gym-toggle${checked ? " checked" : ""}`}
+                        onClick={() => saveDay(entryDate, { [member.key]: !checked })}
+                      >
+                        {checked ? "✓ " : ""}{member.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  type="text"
+                  className="table-input gym-comment-input"
+                  placeholder="Add a comment..."
+                  defaultValue={row?.comments ?? ""}
+                  key={row?.comments ?? ""}
+                  onBlur={(event) => {
+                    const value = event.currentTarget.value;
+                    if (value !== (row?.comments ?? "")) saveDay(entryDate, { comments: value || null });
+                  }}
+                />
+              </div>
+            );
+          })}
         </div>
       </Panel>
       <Panel title="Fee Cycles (12 classes = Rs 7,000)">
