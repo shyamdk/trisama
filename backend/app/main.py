@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .database import Base, SessionLocal, engine, get_db
 from .food_ai import apply_food_enrichment, enrich_food_log, food_analysis_for_form, load_dotenv
 from .gym_pdf import build_gym_attendance_pdf
-from .models import AuthSession, Challenge, DailyCheckIn, DailyChecklistItem, DropdownOption, ExpenseLog, FinanceSnapshot, FoodLog, GymAttendance, GymFeePayment, HabitLog, HealthMetric, MedLog, RecurringTask, Reminder, TodoTask, TradeJournalEntry, UserProfile
+from .models import AuthSession, Challenge, DailyCheckIn, DailyChecklistItem, DropdownOption, ExpenseLog, FinanceSnapshot, FoodLog, GymAttendance, GymFeePayment, HabitLog, HabitTrackerDay, HabitTrackerSettings, HealthMetric, MedLog, RecurringTask, Reminder, TodoTask, TradeJournalEntry, UserProfile
 from .telegram_notify import send_telegram_message
 from .trade_ai import distill_trade_lessons
 from .schemas import (
@@ -49,6 +49,11 @@ from .schemas import (
     GymCycleOut,
     GymFeePaymentUpdate,
     HabitLogCreate,
+    HabitStreakOut,
+    HabitTrackerDayOut,
+    HabitTrackerDayUpdate,
+    HabitTrackerSettingsOut,
+    HabitTrackerSettingsUpdate,
     HabitLogOut,
     HealthMetricCreate,
     HealthMetricOut,
@@ -81,15 +86,18 @@ GYM_MEMBERS = ["bhumika", "shyam", "laya"]
 GYM_MEMBER_LABELS = {"bhumika": "Bhumika", "shyam": "Shyam", "laya": "Laya"}
 GYM_CLASSES_PER_CYCLE = 12
 GYM_FEE_PER_CYCLE = 7000.0
+HABIT_STEPS_VALUE = "Steps"
+HABIT_STEPS_DEFAULT_START_TARGET = 5500
+HABIT_STEPS_DEFAULT_DAILY_INCREMENT = 100
 DEFAULT_USER_ID = 1
 DEFAULT_ADMIN_EMAIL = os.getenv("PLOS_DEFAULT_ADMIN_EMAIL")
 DEFAULT_ADMIN_PASSWORD = os.getenv("PLOS_DEFAULT_ADMIN_PASSWORD")
 SESSION_DAYS = 7
-DEFAULT_ENABLED_MODULE_KEYS = ["health", "food", "exercise", "sleep", "career", "bad_habits", "reminders", "journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance"]
-NEW_MODULE_KEYS = {"journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance"}
+DEFAULT_ENABLED_MODULE_KEYS = ["health", "food", "exercise", "sleep", "career", "bad_habits", "reminders", "journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker"]
+NEW_MODULE_KEYS = {"journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker"}
 REMOVED_MODULE_KEYS = {"social", "finance"}
 DEFAULT_ENABLED_MODULES = json.dumps(DEFAULT_ENABLED_MODULE_KEYS)
-UserOwnedModel = TypeVar("UserOwnedModel", DailyCheckIn, DailyChecklistItem, HealthMetric, HabitLog, FoodLog, FinanceSnapshot, ExpenseLog, MedLog, Reminder, Challenge, TradeJournalEntry, TodoTask, RecurringTask, GymAttendance, GymFeePayment)
+UserOwnedModel = TypeVar("UserOwnedModel", DailyCheckIn, DailyChecklistItem, HealthMetric, HabitLog, FoodLog, FinanceSnapshot, ExpenseLog, MedLog, Reminder, Challenge, TradeJournalEntry, TodoTask, RecurringTask, GymAttendance, GymFeePayment, HabitTrackerDay, HabitTrackerSettings)
 DEFAULT_DAILY_CHECKLIST = [
     ("body_metrics", "Weight / body metrics"),
     ("bp", "BP check-in"),
@@ -113,6 +121,8 @@ DEFAULT_DROPDOWN_OPTIONS = {
     "sleep_name": ["Sleep Duration", "Sleep Quality", "Bed Time Consistency"],
     "career_name": ["Job Application", "Interview", "Learning Session", "Networking"],
     "bad_habit_name": ["Direct Sugar", "Processed Food", "Refined Food", "Smoking", "Alcohol", "Social Media"],
+    "habit_dont": ["Smoking", "Drinking", "Po"],
+    "habit_do": [HABIT_STEPS_VALUE, "VSN"],
     "expense_type": [
         "Groceries",
         "Food & Dining",
@@ -192,7 +202,7 @@ def cors_origins() -> list[str]:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins(),
-    allow_origin_regex=os.getenv("PLOS_CORS_ORIGIN_REGEX", r"https?://[^/]+:(3000|3010)"),
+    allow_origin_regex=os.getenv("PLOS_CORS_ORIGIN_REGEX", r"https?://[^/]+(:(3000|3010))?$"),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -399,6 +409,10 @@ def ensure_user_columns(db: Session) -> None:
         db.connection().exec_driver_sql("ALTER TABLE recurring_tasks ADD COLUMN day_of_month INTEGER")
     if "month_of_year" not in recurring_task_columns:
         db.connection().exec_driver_sql("ALTER TABLE recurring_tasks ADD COLUMN month_of_year INTEGER")
+
+    gym_payment_columns = {row[1] for row in db.connection().exec_driver_sql("PRAGMA table_info(gym_fee_payments)")}
+    if "closed_count" not in gym_payment_columns:
+        db.connection().exec_driver_sql("ALTER TABLE gym_fee_payments ADD COLUMN closed_count INTEGER")
 
     db.connection().exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_expense_logs_user_id ON expense_logs (user_id)")
     db.connection().exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_expense_logs_expense_date ON expense_logs (expense_date)")
@@ -694,6 +708,9 @@ def infer_daily_checklist_completion(db: Session, user_id: int, entry_date: date
         .first()
         is not None
     )
+    tracker_day = user_query(db, HabitTrackerDay, user_id).filter(HabitTrackerDay.entry_date == entry_date).first()
+    tracker_statuses = parse_habit_statuses(tracker_day.statuses) if tracker_day else {}
+    tracker_has_dont = any(value in {"clean", "slipped"} for value in tracker_statuses.values())
     habit_categories = {row.category for row in habit_rows}
     journal_exists = any(
         row.feeling or row.mood is not None or row.gratitude or row.journal_notes or row.notes
@@ -717,7 +734,7 @@ def infer_daily_checklist_completion(db: Session, user_id: int, entry_date: date
         "food": food_exists,
         "exercise": bool(habit_categories & {"exercise", "mind"}),
         "sleep": "sleep" in habit_categories,
-        "bad_habits": bool(habit_categories & {"bad_habit", "bad_habits"}),
+        "bad_habits": tracker_has_dont or bool(habit_categories & {"bad_habit", "bad_habits"}),
         "journal": journal_exists,
     }
 
@@ -1645,16 +1662,23 @@ def delete_recurring_task(task_id: int, user_id: int = Query(DEFAULT_USER_ID), d
 
 @app.get("/gym-attendance", response_model=list[GymAttendanceOut])
 def list_gym_attendance(
-    year: int = Query(...),
-    month: int = Query(..., ge=1, le=12),
+    year: int | None = Query(None),
+    month: int | None = Query(None, ge=1, le=12),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
     user_id: int = Query(DEFAULT_USER_ID),
     db: Session = Depends(get_db),
 ) -> list[GymAttendance]:
-    month_start = date(year, month, 1)
-    month_end = add_months(month_start, 1)
+    if start_date is not None and end_date is not None:
+        range_start, range_end = start_date, end_date
+    elif year is not None and month is not None:
+        range_start = date(year, month, 1)
+        range_end = add_months(range_start, 1) - timedelta(days=1)
+    else:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Provide year & month, or start_date & end_date")
     return (
         user_query(db, GymAttendance, user_id)
-        .filter(GymAttendance.entry_date >= month_start, GymAttendance.entry_date < month_end)
+        .filter(GymAttendance.entry_date >= range_start, GymAttendance.entry_date <= range_end)
         .order_by(GymAttendance.entry_date)
         .all()
     )
@@ -1685,6 +1709,169 @@ def upsert_gym_attendance(
     return item
 
 
+def parse_habit_statuses(raw: str | None) -> dict[str, str]:
+    try:
+        value = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return {str(key): str(item) for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def habit_tracker_day_out(item: HabitTrackerDay) -> dict:
+    return {
+        "id": item.id,
+        "user_id": item.user_id,
+        "entry_date": item.entry_date,
+        "statuses": parse_habit_statuses(item.statuses),
+        "steps": item.steps,
+        "dont_comments": item.dont_comments,
+        "do_comments": item.do_comments,
+    }
+
+
+def get_habit_tracker_settings(db: Session, user_id: int) -> HabitTrackerSettings:
+    item = user_query(db, HabitTrackerSettings, user_id).first()
+    if not item:
+        item = HabitTrackerSettings(
+            user_id=user_id,
+            steps_start_date=date.today(),
+            steps_start_target=HABIT_STEPS_DEFAULT_START_TARGET,
+            steps_daily_increment=HABIT_STEPS_DEFAULT_DAILY_INCREMENT,
+        )
+        db.add(item)
+        db.commit()
+        db.refresh(item)
+    return item
+
+
+def steps_target_for(settings: HabitTrackerSettings, entry_date: date) -> int:
+    days_in = max(0, (entry_date - settings.steps_start_date).days)
+    return settings.steps_start_target + settings.steps_daily_increment * days_in
+
+
+def habit_values(db: Session, dropdown_key: str) -> list[str]:
+    return [
+        row.value
+        for row in db.query(DropdownOption)
+        .filter(DropdownOption.dropdown_key == dropdown_key)
+        .order_by(DropdownOption.sort_order, DropdownOption.label)
+        .all()
+    ]
+
+
+def habit_streaks(met_by_date: dict[date, bool], today: date) -> tuple[int, int]:
+    """Current and best run of consecutive days where the habit was met.
+
+    A blank today does not break the current streak (the day isn't over yet).
+    """
+    best = 0
+    run = 0
+    previous: date | None = None
+    for entry_date in sorted(met_by_date):
+        if met_by_date[entry_date] and previous is not None and entry_date - previous == timedelta(days=1) and run:
+            run += 1
+        elif met_by_date[entry_date]:
+            run = 1
+        else:
+            run = 0
+        best = max(best, run)
+        previous = entry_date
+    cursor = today if met_by_date.get(today) is not None else today - timedelta(days=1)
+    current = 0
+    while met_by_date.get(cursor):
+        current += 1
+        cursor -= timedelta(days=1)
+    return current, best
+
+
+@app.get("/habit-tracker", response_model=list[HabitTrackerDayOut])
+def list_habit_tracker(
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    user_id: int = Query(DEFAULT_USER_ID),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    rows = (
+        user_query(db, HabitTrackerDay, user_id)
+        .filter(HabitTrackerDay.entry_date >= start_date, HabitTrackerDay.entry_date <= end_date)
+        .order_by(HabitTrackerDay.entry_date)
+        .all()
+    )
+    return [habit_tracker_day_out(row) for row in rows]
+
+
+@app.patch("/habit-tracker/{entry_date}", response_model=HabitTrackerDayOut)
+def upsert_habit_tracker_day(
+    entry_date: date,
+    payload: HabitTrackerDayUpdate,
+    user_id: int = Query(DEFAULT_USER_ID),
+    db: Session = Depends(get_db),
+) -> dict:
+    get_user(db, user_id)
+    if entry_date > date.today():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot log habits for a future date")
+    item = user_query(db, HabitTrackerDay, user_id).filter(HabitTrackerDay.entry_date == entry_date).first()
+    if not item:
+        item = HabitTrackerDay(user_id=user_id, entry_date=entry_date)
+        db.add(item)
+    item.statuses = json.dumps(payload.statuses)
+    item.steps = payload.steps
+    item.dont_comments = (payload.dont_comments or "").strip() or None
+    item.do_comments = (payload.do_comments or "").strip() or None
+    db.flush()
+    sync_daily_checklist_completion(db, user_id, entry_date)
+    db.commit()
+    db.refresh(item)
+    return habit_tracker_day_out(item)
+
+
+@app.get("/habit-tracker/settings", response_model=HabitTrackerSettingsOut)
+def read_habit_tracker_settings(user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> HabitTrackerSettings:
+    get_user(db, user_id)
+    return get_habit_tracker_settings(db, user_id)
+
+
+@app.put("/habit-tracker/settings", response_model=HabitTrackerSettingsOut)
+def update_habit_tracker_settings(
+    payload: HabitTrackerSettingsUpdate,
+    user_id: int = Query(DEFAULT_USER_ID),
+    db: Session = Depends(get_db),
+) -> HabitTrackerSettings:
+    get_user(db, user_id)
+    item = get_habit_tracker_settings(db, user_id)
+    item.steps_start_date = payload.steps_start_date
+    item.steps_start_target = payload.steps_start_target
+    item.steps_daily_increment = payload.steps_daily_increment
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.get("/habit-tracker/streaks", response_model=list[HabitStreakOut])
+def read_habit_tracker_streaks(user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> list[dict]:
+    get_user(db, user_id)
+    settings = get_habit_tracker_settings(db, user_id)
+    rows = user_query(db, HabitTrackerDay, user_id).order_by(HabitTrackerDay.entry_date).all()
+    parsed = [(row.entry_date, parse_habit_statuses(row.statuses), row.steps) for row in rows]
+    today = date.today()
+    result = []
+    for habit in habit_values(db, "habit_dont"):
+        met = {d: statuses[habit] == "clean" for d, statuses, _steps in parsed if habit in statuses}
+        slips = [d for d, statuses, _steps in parsed if statuses.get(habit) == "slipped"]
+        current, best = habit_streaks(met, today)
+        result.append({"habit": habit, "kind": "dont", "current_streak": current, "best_streak": best, "last_slip": slips[-1] if slips else None})
+    for habit in habit_values(db, "habit_do"):
+        if habit.lower() == HABIT_STEPS_VALUE.lower():
+            met = {d: steps >= steps_target_for(settings, d) for d, _statuses, steps in parsed if steps is not None}
+            kind = "steps"
+        else:
+            met = {d: statuses.get(habit) == "done" for d, statuses, _steps in parsed if habit in statuses}
+            kind = "do"
+        current, best = habit_streaks(met, today)
+        result.append({"habit": habit, "kind": kind, "current_streak": current, "best_streak": best, "last_slip": None})
+    return result
+
+
 def compute_gym_cycles(db: Session, user_id: int) -> dict[str, list[dict]]:
     payments = {
         (row.member, row.cycle_number): row
@@ -1701,11 +1888,13 @@ def compute_gym_cycles(db: Session, user_id: int) -> dict[str, list[dict]]:
             .all()
         ]
         cycles = []
-        for index in range(0, len(dates), GYM_CLASSES_PER_CYCLE):
-            chunk = dates[index : index + GYM_CLASSES_PER_CYCLE]
-            cycle_number = index // GYM_CLASSES_PER_CYCLE + 1
-            complete = len(chunk) == GYM_CLASSES_PER_CYCLE
+        index = 0
+        cycle_number = 1
+        while index < len(dates):
             payment = payments.get((member, cycle_number))
+            cap = payment.closed_count if payment and payment.closed_count else GYM_CLASSES_PER_CYCLE
+            chunk = dates[index : index + cap]
+            complete = len(chunk) == GYM_CLASSES_PER_CYCLE
             cycles.append(
                 {
                     "member": member,
@@ -1718,6 +1907,8 @@ def compute_gym_cycles(db: Session, user_id: int) -> dict[str, list[dict]]:
                     "paid_date": payment.paid_date if payment else None,
                 }
             )
+            index += len(chunk)
+            cycle_number += 1
         result[member] = cycles
     return result
 
@@ -1750,6 +1941,14 @@ def mark_gym_cycle_paid(
     if not item:
         item = GymFeePayment(user_id=user_id, member=member, cycle_number=cycle_number)
         db.add(item)
+    if payload.paid and not item.paid:
+        snapshot = compute_gym_cycles(db, user_id)
+        for cycle in snapshot.get(member, []):
+            if cycle["cycle_number"] == cycle_number:
+                item.closed_count = cycle["count"]
+                break
+    if not payload.paid:
+        item.closed_count = None
     item.paid = payload.paid
     item.paid_date = payload.paid_date
     db.commit()

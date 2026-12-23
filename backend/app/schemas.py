@@ -1,5 +1,5 @@
 from datetime import date, datetime, time
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -380,6 +380,40 @@ class GymAttendanceOut(GymAttendanceUpdate):
     entry_date: date
 
     model_config = {"from_attributes": True}
+
+
+HabitStatus = Literal["clean", "slipped", "done"]
+
+
+class HabitTrackerDayUpdate(BaseModel):
+    statuses: dict[str, HabitStatus] = Field(default_factory=dict)
+    steps: int | None = Field(default=None, ge=0, le=200000)
+    dont_comments: str | None = None
+    do_comments: str | None = None
+
+
+class HabitTrackerDayOut(HabitTrackerDayUpdate):
+    id: int
+    user_id: int
+    entry_date: date
+
+
+class HabitTrackerSettingsUpdate(BaseModel):
+    steps_start_date: date
+    steps_start_target: int = Field(ge=0, le=200000)
+    steps_daily_increment: int = Field(ge=0, le=10000)
+
+
+class HabitTrackerSettingsOut(HabitTrackerSettingsUpdate):
+    model_config = {"from_attributes": True}
+
+
+class HabitStreakOut(BaseModel):
+    habit: str
+    kind: Literal["dont", "do", "steps"]
+    current_streak: int
+    best_streak: int
+    last_slip: date | None = None
 
 
 class GymFeePaymentUpdate(BaseModel):

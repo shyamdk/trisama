@@ -287,6 +287,32 @@ class GymFeePayment(Base, TimestampMixin):
     cycle_number: Mapped[int] = mapped_column(Integer, index=True)
     paid: Mapped[bool] = mapped_column(default=False)
     paid_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    closed_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class HabitTrackerDay(Base, TimestampMixin):
+    __tablename__ = "habit_tracker_days"
+    __table_args__ = (UniqueConstraint("user_id", "entry_date", name="uq_habit_tracker_user_date"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, default=1, index=True)
+    entry_date: Mapped[date] = mapped_column(Date, index=True)
+    # JSON object keyed by habit value: DONTs -> "clean" | "slipped", DOs -> "done".
+    statuses: Mapped[str] = mapped_column(Text, default="{}")
+    steps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dont_comments: Mapped[str | None] = mapped_column(Text, nullable=True)
+    do_comments: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class HabitTrackerSettings(Base, TimestampMixin):
+    __tablename__ = "habit_tracker_settings"
+    __table_args__ = (UniqueConstraint("user_id", name="uq_habit_tracker_settings_user"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, default=1, index=True)
+    steps_start_date: Mapped[date] = mapped_column(Date)
+    steps_start_target: Mapped[int] = mapped_column(Integer, default=5500)
+    steps_daily_increment: Mapped[int] = mapped_column(Integer, default=100)
 
 
 class AuthSession(Base):

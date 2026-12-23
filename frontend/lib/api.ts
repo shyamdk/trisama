@@ -4,7 +4,8 @@ export const DEFAULT_USER_ID = 1;
 export function apiBase() {
   if (configuredApiBase) return configuredApiBase;
   if (typeof window !== "undefined") {
-    return `${window.location.protocol}//${window.location.hostname}:8010`;
+    const port = window.location.protocol === "https:" ? 8443 : 8010;
+    return `${window.location.protocol}//${window.location.hostname}:${port}`;
   }
   return "http://127.0.0.1:8010";
 }
@@ -272,6 +273,32 @@ export type GymCycle = {
   paid_date: string | null;
 };
 
+export type HabitStatus = "clean" | "slipped" | "done";
+
+export type HabitTrackerDay = {
+  id: number;
+  user_id: number;
+  entry_date: string;
+  statuses: Record<string, HabitStatus>;
+  steps: number | null;
+  dont_comments: string | null;
+  do_comments: string | null;
+};
+
+export type HabitTrackerSettings = {
+  steps_start_date: string;
+  steps_start_target: number;
+  steps_daily_increment: number;
+};
+
+export type HabitStreak = {
+  habit: string;
+  kind: "dont" | "do" | "steps";
+  current_streak: number;
+  best_streak: number;
+  last_slip: string | null;
+};
+
 export type DropdownOption = {
   id: number;
   dropdown_key: string;
@@ -366,6 +393,18 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
 export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(`${apiBase()}${path}`, {
     method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new Error(await errorMessage(response));
+  }
+  return response.json();
+}
+
+export async function apiPut<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${apiBase()}${path}`, {
+    method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });

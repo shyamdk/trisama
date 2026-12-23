@@ -12,6 +12,10 @@ import {
   GymAttendance,
   GymCycle,
   HabitLog,
+  HabitStatus,
+  HabitStreak,
+  HabitTrackerDay,
+  HabitTrackerSettings,
   HealthMetric,
   LoginResponse,
   MedLog,
@@ -29,12 +33,13 @@ import {
   apiDeleteAuth,
   apiPatch,
   apiPatchAuth,
+  apiPut,
   apiPost,
   apiPostAuth,
   userPath,
 } from "@/lib/api";
 
-const baseTabs = ["Dashboard", "Profile", "Journal", "Health", "Meds", "Food", "Exercise", "Sleep", "Career", "Bad Habits", "Expense Tracker", "T-Journal", "To-Do", "Gym Attendance", "Reminders", "Reports"];
+const baseTabs = ["Dashboard", "Profile", "Journal", "Health", "Meds", "Food", "Exercise", "Sleep", "Career", "Habit Tracker", "Expense Tracker", "T-Journal", "To-Do", "Gym Attendance", "Reminders", "Reports"];
 const CHALLENGE_TAB_EMAIL = "shyamdk@gmail.com";
 // Gym Attendance is a shared household log (Bhumika, Shyam, Laya), but only these two
 // accounts actually share Shyam's data (user_id 3). Anyone else with the module enabled
@@ -46,6 +51,7 @@ const legacyFastingTimerClearedKey = "plos_fasting_countdown_cleared_at";
 const expiredFastingPromptMs = 12 * 60 * 60 * 1000;
 const dailyStepsName = "Daily Steps";
 const dailyStepsTarget = 10000;
+const HABIT_STEPS_VALUE = "Steps";
 const moduleOptions = [
   { key: "health", label: "Health" },
   { key: "meds", label: "Meds" },
@@ -53,7 +59,7 @@ const moduleOptions = [
   { key: "exercise", label: "Exercise" },
   { key: "sleep", label: "Sleep" },
   { key: "career", label: "Career" },
-  { key: "bad_habits", label: "Bad Habits" },
+  { key: "habit_tracker", label: "Habit Tracker" },
   { key: "expense_tracker", label: "Expense Tracker" },
   { key: "reminders", label: "Reminders" },
   { key: "journal", label: "Journal" },
@@ -71,7 +77,7 @@ const tabModule: Record<string, string | null> = {
   Exercise: "exercise",
   Sleep: "sleep",
   Career: "career",
-  "Bad Habits": "bad_habits",
+  "Habit Tracker": "habit_tracker",
   "Expense Tracker": "expense_tracker",
   "T-Journal": "trade_journal",
   "To-Do": "todo",
@@ -93,6 +99,8 @@ const defaultDropdownOptions: Record<string, string[]> = {
   sleep_name: ["Sleep Duration", "Sleep Quality", "Bed Time Consistency"],
   career_name: ["Job Application", "Interview", "Learning Session", "Networking"],
   bad_habit_name: ["Direct Sugar", "Processed Food", "Refined Food", "Smoking", "Alcohol", "Social Media"],
+  habit_dont: ["Smoking", "Drinking", "Po"],
+  habit_do: [HABIT_STEPS_VALUE, "VSN"],
   expense_type: [
     "Groceries",
     "Food & Dining",
@@ -160,6 +168,8 @@ const dropdownLabels: Record<string, string> = {
   sleep_name: "Sleep item",
   career_name: "Career item",
   bad_habit_name: "Bad habit item",
+  habit_dont: "Habit Tracker - DON'T",
+  habit_do: "Habit Tracker - DO (\"Steps\" = step count)",
   expense_type: "Expense type",
   expense_category: "Expense category",
   expense_mode: "Expense mode",
@@ -1122,7 +1132,7 @@ export default function Home() {
       {active === "Exercise" && <ExerciseView rows={[...(habitsByCategory.exercise ?? []), ...(habitsByCategory.mind ?? [])]} dropdownOptions={dropdownOptions} saving={saving} submitHabit={submitHabit} deleteHabit={deleteHabit} />}
       {active === "Sleep" && <HabitView title="Sleep" category="sleep" rows={habitsByCategory.sleep ?? []} saving={saving} submitHabit={submitHabit} deleteHabit={deleteHabit} presets={dropdownValues(dropdownOptions, "sleep_name")} />}
       {active === "Career" && <HabitView title="Career & Growth" category="career" rows={[...(habitsByCategory.career ?? []), ...(habitsByCategory.growth ?? [])]} saving={saving} submitHabit={submitHabit} deleteHabit={deleteHabit} presets={dropdownValues(dropdownOptions, "career_name")} />}
-      {active === "Bad Habits" && <HabitView title="Bad Habits" category="bad_habit" rows={habitsByCategory.bad_habit ?? []} saving={saving} submitHabit={submitHabit} deleteHabit={deleteHabit} presets={dropdownValues(dropdownOptions, "bad_habit_name")} />}
+      {active === "Habit Tracker" && <HabitTrackerView userId={user.id} dropdownOptions={dropdownOptions} />}
       {active === "Expense Tracker" && <ExpenseTrackerView expenses={expenses} dropdownOptions={dropdownOptions} saving={saving} submitExpense={submitExpense} deleteExpense={deleteExpense} />}
       {active === "T-Journal" && <TradeJournalView entries={tradeJournalEntries} insight={tradeLessonsInsight} dropdownOptions={dropdownOptions} saving={saving} submitTradeJournal={submitTradeJournal} deleteTradeJournal={deleteTradeJournal} fetchTradeLessonsInsight={fetchTradeLessonsInsight} />}
       {active === "To-Do" && <TodoView tasks={todoTasks} recurringTasks={recurringTasks} dropdownOptions={dropdownOptions} saving={saving} submitTodoTask={submitTodoTask} deleteTodoTask={deleteTodoTask} completeTodoTask={completeTodoTask} followUpTodoTask={followUpTodoTask} submitRecurringTask={submitRecurringTask} deleteRecurringTask={deleteRecurringTask} />}
@@ -2913,29 +2923,43 @@ const gymAttendanceMembers = [
 ];
 
 const GYM_CLASSES_PER_CYCLE = 12;
+const GYM_FEE_PER_CYCLE = 7000;
 
-function daysInMonthList(year: number, month: number) {
-  const totalDays = new Date(year, month, 0).getDate();
-  return Array.from({ length: totalDays }, (_, index) => {
-    const day = String(index + 1).padStart(2, "0");
-    const monthStr = String(month).padStart(2, "0");
-    return `${year}-${monthStr}-${day}`;
+const GYM_RECENT_DAYS = 8;
+
+function formatIsoDate(value: Date) {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function lastNDaysList(endIso: string, count: number) {
+  const end = new Date(`${endIso}T00:00:00`);
+  return Array.from({ length: count }, (_, index) => {
+    const day = new Date(end);
+    day.setDate(day.getDate() - index);
+    return formatIsoDate(day);
   });
 }
 
 function GymAttendanceView({ userId }: { userId: number }) {
   const today = new Date();
   const todayIso = isoDate();
-  const [year, setYear] = useState(today.getFullYear());
-  const [month, setMonth] = useState(today.getMonth() + 1);
+  const year = today.getFullYear();
+  const month = today.getMonth() + 1;
   const [rows, setRows] = useState<GymAttendance[]>([]);
   const [loading, setLoading] = useState(true);
   const [cycles, setCycles] = useState<GymCycle[]>([]);
 
+  const orderedDates = useMemo(() => lastNDaysList(todayIso, GYM_RECENT_DAYS), [todayIso]);
+  const rangeStart = orderedDates[orderedDates.length - 1];
+  const rangeEnd = orderedDates[0];
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    apiGet<GymAttendance[]>(userPath(`/gym-attendance?year=${year}&month=${month}`, userId))
+    apiGet<GymAttendance[]>(userPath(`/gym-attendance?start_date=${rangeStart}&end_date=${rangeEnd}`, userId))
       .then((data) => {
         if (!cancelled) setRows(data);
       })
@@ -2945,7 +2969,7 @@ function GymAttendanceView({ userId }: { userId: number }) {
     return () => {
       cancelled = true;
     };
-  }, [year, month, userId]);
+  }, [rangeStart, rangeEnd, userId]);
 
   async function refreshBilling() {
     setCycles(await apiGet<GymCycle[]>(userPath("/gym-attendance/billing", userId)));
@@ -2956,28 +2980,11 @@ function GymAttendanceView({ userId }: { userId: number }) {
   }, [userId]);
 
   const rowsByDate = useMemo(() => new Map(rows.map((row) => [row.entry_date, row])), [rows]);
-  const monthDates = useMemo(() => daysInMonthList(year, month), [year, month]);
   const monthLabel = new Date(year, month - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
-  const isCurrentMonth = year === today.getFullYear() && month === today.getMonth() + 1;
-  const orderedDates = useMemo(() => {
-    if (!isCurrentMonth || !monthDates.includes(todayIso)) return monthDates;
-    return [todayIso, ...monthDates.filter((date) => date !== todayIso)];
-  }, [monthDates, isCurrentMonth, todayIso]);
   const pdfUrl = `${apiBase()}/gym-attendance/pdf?year=${year}&month=${month}&user_id=${userId}`;
   const shareText = `Gym Attendance - ${monthLabel}\n${pdfUrl}`;
   const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
   const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
-
-  function changeMonth(delta: number) {
-    const next = new Date(year, month - 1 + delta, 1);
-    setYear(next.getFullYear());
-    setMonth(next.getMonth() + 1);
-  }
-
-  function jumpToToday() {
-    setYear(today.getFullYear());
-    setMonth(today.getMonth() + 1);
-  }
 
   async function shareNative() {
     const shareTitle = `Gym Attendance - ${monthLabel}`;
@@ -3025,39 +3032,38 @@ function GymAttendanceView({ userId }: { userId: number }) {
     await refreshBilling();
   }
 
+  const memberCycleCounts = gymAttendanceMembers.map((member) => {
+    const memberCycles = cycles.filter((cycle) => cycle.member === member.key);
+    const lastCycle = memberCycles[memberCycles.length - 1];
+    const cycleCount = lastCycle && !lastCycle.paid ? lastCycle.count : 0;
+    const duePending = memberCycles.some((cycle) => cycle.complete && !cycle.paid);
+    return { member, cycleCount, duePending };
+  });
+  const totalSincePaid = memberCycleCounts.reduce((sum, item) => sum + item.cycleCount, 0);
+
   return (
     <div className="stack">
       <Panel title="Gym Attendance">
         <div className="section">
           <div className="actions">
-            <button className="button secondary" type="button" onClick={() => changeMonth(-1)}>&larr; Prev</button>
-            <strong>{monthLabel}</strong>
-            <button className="button secondary" type="button" onClick={() => changeMonth(1)}>Next &rarr;</button>
-            {!isCurrentMonth && <button className="button secondary" type="button" onClick={jumpToToday}>Today</button>}
-          </div>
-          <div className="actions">
             <a className="button" href={pdfUrl}>Download PDF</a>
             {canNativeShare && <button className="button secondary" type="button" onClick={shareNative}>Share PDF...</button>}
             <a className="button secondary" href={whatsappUrl} target="_blank" rel="noreferrer">Share link via WhatsApp</a>
           </div>
-          <div className="score-list">
-            {gymAttendanceMembers.map((member) => {
-              const memberCycles = cycles.filter((cycle) => cycle.member === member.key);
-              const activeCycle = memberCycles.find((cycle) => !cycle.complete);
-              const cycleCount = activeCycle ? activeCycle.count : 0;
-              const duePending = memberCycles.some((cycle) => cycle.complete && !cycle.paid);
-              return (
-                <div className="score-row gym-score-row" key={member.key}>
-                  <span>{member.label}</span>
-                  <span className="gym-score-detail">
-                    <strong>{rows.filter((row) => row[member.key]).length} / {monthDates.length} days this month</strong>
-                    <span className={`gym-cycle-progress${duePending ? " due" : ""}`}>
-                      {duePending ? "Payment due for a completed cycle" : `${cycleCount}/${GYM_CLASSES_PER_CYCLE} classes this cycle`}
-                    </span>
-                  </span>
-                </div>
-              );
-            })}
+          <div className="gym-summary-grid">
+            {memberCycleCounts.map(({ member, cycleCount, duePending }) => (
+              <div className="gym-summary-tile" key={member.key}>
+                <span className="gym-summary-label">{member.label}</span>
+                <strong className="gym-summary-value">{cycleCount}</strong>
+                <span className="gym-summary-caption">classes since paid</span>
+                {duePending && <span className="gym-cycle-progress due">Payment due for a completed cycle</span>}
+              </div>
+            ))}
+            <div className="gym-summary-tile total">
+              <span className="gym-summary-label">Total</span>
+              <strong className="gym-summary-value">{totalSincePaid}</strong>
+              <span className="gym-summary-caption">classes since paid</span>
+            </div>
           </div>
         </div>
         <div className="gym-day-list section">
@@ -3117,18 +3123,17 @@ function GymAttendanceView({ userId }: { userId: number }) {
                       cycle.cycle_number,
                       `${cycle.count}/${GYM_CLASSES_PER_CYCLE}`,
                       cycle.class_dates.length ? `${withDay(cycle.class_dates[0])} to ${withDay(cycle.class_dates[cycle.class_dates.length - 1])}` : "-",
-                      !cycle.complete ? (
-                        <span className="gym-status-badge pending">In progress</span>
-                      ) : cycle.paid ? (
+                      cycle.paid ? (
                         <span className="gym-status-badge paid">Paid</span>
+                      ) : !cycle.complete ? (
+                        <span className="gym-status-badge pending">In progress</span>
                       ) : (
                         <span className="gym-status-badge due">Payment due</span>
                       ),
-                      cycle.complete ? `Rs ${cycle.fee_amount.toFixed(0)}` : "-",
+                      cycle.complete || cycle.paid ? `Rs ${(cycle.fee_amount || GYM_FEE_PER_CYCLE).toFixed(0)}` : "-",
                       <label className="checkbox-label">
                         <input
                           type="checkbox"
-                          disabled={!cycle.complete}
                           checked={cycle.paid}
                           onChange={(event) => togglePaid(member.key, cycle.cycle_number, event.currentTarget.checked)}
                         />{" "}
@@ -3142,6 +3147,285 @@ function GymAttendanceView({ userId }: { userId: number }) {
           })}
         </div>
       </Panel>
+    </div>
+  );
+}
+
+const HABIT_RECENT_DAYS = 8;
+
+function isStepsHabit(value: string) {
+  return value.toLowerCase() === HABIT_STEPS_VALUE.toLowerCase();
+}
+
+function daysBetween(fromIso: string, toIso: string) {
+  const from = new Date(`${fromIso}T00:00:00`);
+  const to = new Date(`${toIso}T00:00:00`);
+  return Math.round((to.getTime() - from.getTime()) / 86400000);
+}
+
+function stepsTargetFor(settings: HabitTrackerSettings | null, entryDate: string) {
+  if (!settings) return null;
+  const daysIn = Math.max(0, daysBetween(settings.steps_start_date, entryDate));
+  return settings.steps_start_target + settings.steps_daily_increment * daysIn;
+}
+
+function nextDontStatus(current: HabitStatus | undefined): HabitStatus | undefined {
+  if (!current) return "clean";
+  if (current === "clean") return "slipped";
+  return undefined;
+}
+
+function HabitTrackerView({ userId, dropdownOptions }: { userId: number; dropdownOptions: DropdownOption[] }) {
+  const todayIso = isoDate();
+  const [rows, setRows] = useState<HabitTrackerDay[]>([]);
+  const [settings, setSettings] = useState<HabitTrackerSettings | null>(null);
+  const [streaks, setStreaks] = useState<HabitStreak[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [settingsMessage, setSettingsMessage] = useState("");
+
+  const orderedDates = useMemo(() => lastNDaysList(todayIso, HABIT_RECENT_DAYS), [todayIso]);
+  const rangeStart = orderedDates[orderedDates.length - 1];
+  const rangeEnd = orderedDates[0];
+  const dontHabits = dropdownValues(dropdownOptions, "habit_dont");
+  const doHabits = dropdownValues(dropdownOptions, "habit_do");
+  const doToggleHabits = doHabits.filter((habit) => !isStepsHabit(habit));
+  const tracksSteps = doHabits.some(isStepsHabit);
+
+  async function refreshStreaks() {
+    setStreaks(await apiGet<HabitStreak[]>(userPath("/habit-tracker/streaks", userId)));
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    Promise.all([
+      apiGet<HabitTrackerDay[]>(userPath(`/habit-tracker?start_date=${rangeStart}&end_date=${rangeEnd}`, userId)),
+      apiGet<HabitTrackerSettings>(userPath("/habit-tracker/settings", userId)),
+      apiGet<HabitStreak[]>(userPath("/habit-tracker/streaks", userId)),
+    ])
+      .then(([dayRows, settingsRow, streakRows]) => {
+        if (cancelled) return;
+        setRows(dayRows);
+        setSettings(settingsRow);
+        setStreaks(streakRows);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load habit tracker");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rangeStart, rangeEnd, userId]);
+
+  const rowsByDate = useMemo(() => new Map(rows.map((row) => [row.entry_date, row])), [rows]);
+
+  async function saveDay(entryDate: string, patch: Partial<Pick<HabitTrackerDay, "statuses" | "steps" | "dont_comments" | "do_comments">>) {
+    const current = rowsByDate.get(entryDate);
+    const nextState = {
+      statuses: current?.statuses ?? {},
+      steps: current?.steps ?? null,
+      dont_comments: current?.dont_comments ?? null,
+      do_comments: current?.do_comments ?? null,
+      ...patch,
+    };
+    const optimistic: HabitTrackerDay = { id: current?.id ?? -1, user_id: userId, entry_date: entryDate, ...nextState };
+    setRows((prev) => [...prev.filter((row) => row.entry_date !== entryDate), optimistic]);
+    setError("");
+    try {
+      const updated = await apiPatch<HabitTrackerDay>(userPath(`/habit-tracker/${entryDate}`, userId), nextState);
+      setRows((prev) => [...prev.filter((row) => row.entry_date !== entryDate), updated]);
+      await refreshStreaks();
+    } catch (err) {
+      setRows((prev) => [...prev.filter((row) => row.entry_date !== entryDate), ...(current ? [current] : [])]);
+      setError(err instanceof Error ? err.message : "Could not save");
+    }
+  }
+
+  function setStatus(entryDate: string, habit: string, status: HabitStatus | undefined) {
+    const statuses = { ...(rowsByDate.get(entryDate)?.statuses ?? {}) };
+    if (status) statuses[habit] = status;
+    else delete statuses[habit];
+    void saveDay(entryDate, { statuses });
+  }
+
+  async function submitSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const updated = await apiPut<HabitTrackerSettings>(userPath("/habit-tracker/settings", userId), {
+        steps_start_date: text(form, "steps_start_date"),
+        steps_start_target: numeric(form, "steps_start_target"),
+        steps_daily_increment: numeric(form, "steps_daily_increment"),
+      });
+      setSettings(updated);
+      setSettingsMessage("Saved");
+      await refreshStreaks();
+    } catch (err) {
+      setSettingsMessage(err instanceof Error ? err.message : "Could not save");
+    }
+  }
+
+  const streakByHabit = new Map(streaks.map((item) => [item.habit, item]));
+  const todayTarget = stepsTargetFor(settings, todayIso);
+  const todaySteps = rowsByDate.get(todayIso)?.steps ?? null;
+
+  return (
+    <div className="stack">
+      <Panel title="Habit Tracker">
+        {error && <p className="habit-error">{error}</p>}
+        <div className="section">
+          <h3 className="habit-section-title">DON'Ts: days clean</h3>
+          <div className="gym-summary-grid">
+            {dontHabits.map((habit) => {
+              const streak = streakByHabit.get(habit);
+              return (
+                <div className="gym-summary-tile" key={habit}>
+                  <span className="gym-summary-label">{habit}</span>
+                  <strong className="gym-summary-value">{streak?.current_streak ?? 0}</strong>
+                  <span className="gym-summary-caption">best {streak?.best_streak ?? 0}</span>
+                  {streak?.last_slip && <span className="gym-summary-caption">last slip {withDay(streak.last_slip)}</span>}
+                </div>
+              );
+            })}
+          </div>
+          <h3 className="habit-section-title">DOs: streak</h3>
+          <div className="gym-summary-grid">
+            {doHabits.map((habit) => {
+              const streak = streakByHabit.get(habit);
+              return (
+                <div className="gym-summary-tile" key={habit}>
+                  <span className="gym-summary-label">{habit}</span>
+                  <strong className="gym-summary-value">{streak?.current_streak ?? 0}</strong>
+                  <span className="gym-summary-caption">best {streak?.best_streak ?? 0}</span>
+                  {isStepsHabit(habit) && todayTarget !== null && (
+                    <span className="gym-summary-caption">today {todaySteps?.toLocaleString() ?? "-"} / {todayTarget.toLocaleString()}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <p className="muted habit-legend">Tap a DON'T once for <span className="habit-chip clean">✓ Clean</span>, again for <span className="habit-chip slipped">✗ Slipped</span>, and a third time to clear it.</p>
+        </div>
+        <div className="gym-day-list section">
+          {loading ? (
+            <p className="muted">Loading...</p>
+          ) : orderedDates.map((entryDate) => {
+            const row = rowsByDate.get(entryDate);
+            const statuses = row?.statuses ?? {};
+            const isToday = entryDate === todayIso;
+            const target = stepsTargetFor(settings, entryDate);
+            const stepsMet = row?.steps != null && target !== null && row.steps >= target;
+            return (
+              <div className={`gym-day-card${isToday ? " today" : ""}`} key={entryDate}>
+                <div className="gym-day-header">
+                  <strong>{withDay(entryDate)}</strong>
+                  {isToday && <span className="gym-today-badge">Today</span>}
+                </div>
+                <div className="habit-group dont">
+                  <span className="habit-group-label">DON'Ts</span>
+                  <div className="gym-toggle-row">
+                    {dontHabits.map((habit) => {
+                      const status = statuses[habit];
+                      return (
+                        <button
+                          key={habit}
+                          type="button"
+                          className={`gym-toggle habit-toggle${status ? ` ${status}` : ""}`}
+                          onClick={() => setStatus(entryDate, habit, nextDontStatus(status))}
+                        >
+                          {status === "clean" ? "✓ " : status === "slipped" ? "✗ " : ""}{habit}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    className="table-input gym-comment-input"
+                    placeholder="DON'Ts comment..."
+                    defaultValue={row?.dont_comments ?? ""}
+                    key={`dont-${entryDate}-${row?.dont_comments ?? ""}`}
+                    onBlur={(event) => {
+                      const value = event.currentTarget.value.trim();
+                      if (value !== (row?.dont_comments ?? "")) void saveDay(entryDate, { dont_comments: value || null });
+                    }}
+                  />
+                </div>
+                <div className="habit-group do">
+                  <span className="habit-group-label">DOs</span>
+                  <div className="gym-toggle-row">
+                    {doToggleHabits.map((habit) => {
+                      const done = statuses[habit] === "done";
+                      return (
+                        <button
+                          key={habit}
+                          type="button"
+                          className={`gym-toggle habit-toggle${done ? " done" : ""}`}
+                          onClick={() => setStatus(entryDate, habit, done ? undefined : "done")}
+                        >
+                          {done ? "✓ " : ""}{habit}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {tracksSteps && (
+                    <label className={`habit-steps${stepsMet ? " met" : row?.steps != null ? " short" : ""}`}>
+                      <span>Steps{target !== null ? ` (target ${target.toLocaleString()})` : ""}</span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        className="table-input"
+                        placeholder="0"
+                        defaultValue={row?.steps ?? ""}
+                        key={`steps-${entryDate}-${row?.steps ?? ""}`}
+                        onBlur={(event) => {
+                          const raw = event.currentTarget.value;
+                          const value = raw === "" ? null : Math.max(0, Math.round(Number(raw)));
+                          if (value !== (row?.steps ?? null)) void saveDay(entryDate, { steps: value });
+                        }}
+                      />
+                      {row?.steps != null && <span className="habit-steps-status">{stepsMet ? "✓ Target hit" : `${((target ?? 0) - row.steps).toLocaleString()} short`}</span>}
+                    </label>
+                  )}
+                  <input
+                    type="text"
+                    className="table-input gym-comment-input"
+                    placeholder="DOs comment..."
+                    defaultValue={row?.do_comments ?? ""}
+                    key={`do-${entryDate}-${row?.do_comments ?? ""}`}
+                    onBlur={(event) => {
+                      const value = event.currentTarget.value.trim();
+                      if (value !== (row?.do_comments ?? "")) void saveDay(entryDate, { do_comments: value || null });
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Panel>
+      {tracksSteps && settings && (
+        <Panel title="Steps Target">
+          <form className="section" onSubmit={submitSettings} key={`${settings.steps_start_date}-${settings.steps_start_target}-${settings.steps_daily_increment}`}>
+            <p className="muted">
+              Target grows every day: {settings.steps_start_target.toLocaleString()} on {withDay(settings.steps_start_date)}, then +{settings.steps_daily_increment.toLocaleString()} per day. Today's target: {todayTarget?.toLocaleString() ?? "-"}.
+            </p>
+            <div className="form-grid">
+              <label>Start date<input name="steps_start_date" type="date" defaultValue={settings.steps_start_date} required /></label>
+              <label>Starting target<input name="steps_start_target" type="number" min={0} defaultValue={settings.steps_start_target} required /></label>
+              <label>Increase per day<input name="steps_daily_increment" type="number" min={0} defaultValue={settings.steps_daily_increment} required /></label>
+            </div>
+            <div className="actions">
+              <button className="button" type="submit">Save target</button>
+              {settingsMessage && <span className="muted">{settingsMessage}</span>}
+            </div>
+          </form>
+        </Panel>
+      )}
     </div>
   );
 }

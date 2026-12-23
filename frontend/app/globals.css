@@ -531,18 +531,152 @@ textarea {
   color: #fff;
 }
 
+.habit-group {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  border-left: 4px solid var(--line);
+  background: #f8fafc;
+}
+
+.habit-group.dont {
+  border-left-color: #dc2626;
+}
+
+.habit-group.do {
+  border-left-color: var(--accent);
+}
+
+.habit-group-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.habit-section-title {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.habit-toggle.clean,
+.habit-toggle.done,
+.habit-chip.clean {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #fff;
+}
+
+.habit-toggle.slipped,
+.habit-chip.slipped {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.habit-chip {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.habit-legend {
+  margin: 0;
+  font-size: 13px;
+}
+
+.habit-steps {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.habit-steps input {
+  width: 100%;
+  font-size: 16px;
+}
+
+.habit-steps.met input {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+
+.habit-steps.short input {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.habit-steps-status {
+  font-size: 12px;
+}
+
+.habit-steps.met .habit-steps-status {
+  color: #15803d;
+}
+
+.habit-steps.short .habit-steps-status {
+  color: #b45309;
+}
+
+.habit-error {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
 .gym-comment-input {
   width: 100%;
 }
 
-.gym-score-row {
-  align-items: flex-start;
+.gym-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
 }
 
-.gym-score-detail {
-  display: grid;
+.gym-summary-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 2px;
-  text-align: right;
+  padding: 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  text-align: center;
+}
+
+.gym-summary-tile.total {
+  background: var(--accent);
+  border-color: var(--accent-dark);
+}
+
+.gym-summary-tile.total .gym-summary-label,
+.gym-summary-tile.total .gym-summary-value,
+.gym-summary-tile.total .gym-summary-caption {
+  color: #fff;
+}
+
+.gym-summary-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.gym-summary-value {
+  font-size: 28px;
+  line-height: 1.1;
+}
+
+.gym-summary-caption {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .gym-cycle-progress {
