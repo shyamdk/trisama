@@ -416,6 +416,77 @@ class HabitStreakOut(BaseModel):
     last_slip: date | None = None
 
 
+class SupplementTestCreate(BaseModel):
+    supplement: Literal["d3", "b12"] = "d3"
+    test_date: date
+    result_value: float | None = Field(default=None, ge=0)
+    result_unit: str | None = "ng/mL"
+    course_advised: bool = True
+    notes: str | None = None
+
+    @field_validator("test_date")
+    @classmethod
+    def not_in_future(cls, value: date) -> date:
+        if value > date.today():
+            raise ValueError("Test date cannot be in the future")
+        return value
+
+
+class SupplementTestOut(SupplementTestCreate):
+    id: int
+    user_id: int
+
+    model_config = {"from_attributes": True}
+
+
+class SupplementDoseOut(BaseModel):
+    id: int
+    med_date: date
+    med_time: time | None = None
+    med_name: str
+    notes: str | None = None
+    interval_days: int | None = None
+
+
+class B12StatusOut(BaseModel):
+    state: Literal["not_started", "not_yet", "due", "overdue"]
+    last_date: date | None = None
+    last_med_name: str | None = None
+    days_since: int | None = None
+    window_start: date | None = None
+    window_end: date | None = None
+    window_start_days: int
+    window_end_days: int
+    injections: list[SupplementDoseOut] = []
+
+
+class D3CourseOut(BaseModel):
+    course_number: int
+    start_date: date
+    end_date: date
+    dose_count: int
+    complete: bool
+    doses: list[SupplementDoseOut]
+
+
+class D3StatusOut(BaseModel):
+    state: Literal["not_started", "in_course", "start_course", "awaiting_test", "monitoring"]
+    course_doses: int
+    current_dose_count: int = 0
+    next_dose_date: date | None = None
+    test_due_date: date | None = None
+    last_dose_date: date | None = None
+    latest_test: SupplementTestOut | None = None
+    courses: list[D3CourseOut] = []
+    tests: list[SupplementTestOut] = []
+
+
+class SupplementStatusOut(BaseModel):
+    today: date
+    b12: B12StatusOut
+    d3: D3StatusOut
+
+
 class GymFeePaymentUpdate(BaseModel):
     paid: bool = False
     paid_date: date | None = None

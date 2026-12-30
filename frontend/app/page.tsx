@@ -22,6 +22,9 @@ import {
   RecurringTask,
   Reminder,
   Report,
+  SupplementDose,
+  SupplementStatus,
+  SupplementTest,
   TodoTask,
   TradeJournalEntry,
   TradeLessonsInsight,
@@ -39,7 +42,8 @@ import {
   userPath,
 } from "@/lib/api";
 
-const baseTabs = ["Dashboard", "Profile", "Journal", "Health", "Meds", "Food", "Exercise", "Sleep", "Career", "Habit Tracker", "Expense Tracker", "T-Journal", "To-Do", "Gym Attendance", "Reminders", "Reports"];
+// To-Do is archived (hidden) pending a redesign; its data, API and TodoView are kept.
+const baseTabs = ["Dashboard", "Profile", "Journal", "Health", "Meds", "B12 & D3", "Food", "Exercise", "Sleep", "Career", "Habit Tracker", "Expense Tracker", "T-Journal", "Gym Attendance", "Reminders", "Reports"];
 const CHALLENGE_TAB_EMAIL = "shyamdk@gmail.com";
 // Gym Attendance is a shared household log (Bhumika, Shyam, Laya), but only these two
 // accounts actually share Shyam's data (user_id 3). Anyone else with the module enabled
@@ -55,6 +59,7 @@ const HABIT_STEPS_VALUE = "Steps";
 const moduleOptions = [
   { key: "health", label: "Health" },
   { key: "meds", label: "Meds" },
+  { key: "supplements", label: "B12 & D3" },
   { key: "food", label: "Food" },
   { key: "exercise", label: "Exercise" },
   { key: "sleep", label: "Sleep" },
@@ -64,7 +69,6 @@ const moduleOptions = [
   { key: "reminders", label: "Reminders" },
   { key: "journal", label: "Journal" },
   { key: "trade_journal", label: "Trade Journal" },
-  { key: "todo", label: "To-Do" },
   { key: "gym_attendance", label: "Gym Attendance" },
 ];
 const tabModule: Record<string, string | null> = {
@@ -73,6 +77,7 @@ const tabModule: Record<string, string | null> = {
   Journal: "journal",
   Health: "health",
   Meds: "meds",
+  "B12 & D3": "supplements",
   Food: "food",
   Exercise: "exercise",
   Sleep: "sleep",
@@ -1128,6 +1133,7 @@ export default function Home() {
       {active === "Journal" && <JournalView checkins={checkins} saving={saving} submitJournal={submitJournal} deleteJournal={deleteJournal} />}
       {active === "Health" && <HealthView health={health} dropdownOptions={dropdownOptions} saving={saving} submitHealthMetric={submitHealthMetric} deleteHealthMetric={deleteHealthMetric} />}
       {active === "Meds" && <MedsView meds={meds} dropdownOptions={dropdownOptions} saving={saving} submitMed={submitMed} deleteMed={deleteMed} />}
+      {active === "B12 & D3" && <SupplementsView userId={user.id} reload={() => loadAll()} />}
       {active === "Food" && <FoodView foods={foods} dropdownOptions={dropdownOptions} fastingPlan={user.fasting_plan ?? "16:8"} calorieTarget={user.daily_calorie_target ?? 1800} saving={saving} submitFood={submitFood} deleteFood={deleteFood} />}
       {active === "Exercise" && <ExerciseView rows={[...(habitsByCategory.exercise ?? []), ...(habitsByCategory.mind ?? [])]} dropdownOptions={dropdownOptions} saving={saving} submitHabit={submitHabit} deleteHabit={deleteHabit} />}
       {active === "Sleep" && <HabitView title="Sleep" category="sleep" rows={habitsByCategory.sleep ?? []} saving={saving} submitHabit={submitHabit} deleteHabit={deleteHabit} presets={dropdownValues(dropdownOptions, "sleep_name")} />}
@@ -3426,6 +3432,266 @@ function HabitTrackerView({ userId, dropdownOptions }: { userId: number; dropdow
           </form>
         </Panel>
       )}
+    </div>
+  );
+}
+
+const B12_MED_NAME_OPTIONS = ["B12", "Renerve Injection 100mg"];
+
+function relativeDayText(fromIso: string, toIso: string) {
+  const days = daysBetween(fromIso, toIso);
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  if (days === -1) return "yesterday";
+  return days > 0 ? `in ${days} days` : `${-days} days ago`;
+}
+
+function SupplementsView({ userId, reload }: { userId: number; reload: () => Promise<void> }) {
+  const [status, setStatus] = useState<SupplementStatus | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function refresh() {
+    try {
+      setStatus(await apiGet<SupplementStatus>(userPath("/supplements/status", userId)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load B12 & D3 status");
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, [userId]);
+
+  async function run(action: () => Promise<unknown>, form?: HTMLFormElement) {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+      form?.reset();
+      await refresh();
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function logDose(event: FormEvent<HTMLFormElement>, fallbackName: string) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    void run(() => apiPost(userPath("/meds", userId), {
+      med_date: text(form, "med_date"),
+      med_time: text(form, "med_time"),
+      med_name: text(form, "med_name") ?? fallbackName,
+      notes: text(form, "notes"),
+    }), formElement);
+  }
+
+  function logTest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    void run(() => apiPost(userPath("/supplement-tests", userId), {
+      supplement: "d3",
+      test_date: text(form, "test_date"),
+      result_value: numeric(form, "result_value"),
+      result_unit: text(form, "result_unit"),
+      course_advised: form.get("course_advised") === "on",
+      notes: text(form, "notes"),
+    }), formElement);
+  }
+
+  function deleteDose(dose: SupplementDose) {
+    if (!window.confirm(`Delete ${dose.med_name} on ${withDay(dose.med_date)}?`)) return;
+    void run(() => apiDelete(userPath(`/meds/${dose.id}`, userId)));
+  }
+
+  function deleteTest(test: SupplementTest) {
+    if (!window.confirm(`Delete the vitamin D test on ${withDay(test.test_date)}?`)) return;
+    void run(() => apiDelete(userPath(`/supplement-tests/${test.id}`, userId)));
+  }
+
+  if (!status) {
+    return <div className="stack"><Panel title="B12 & D3">{error ? <p className="habit-error">{error}</p> : <p className="muted">Loading...</p>}</Panel></div>;
+  }
+
+  const today = status.today;
+  const { b12, d3 } = status;
+  const b12Names = optionsWithCurrent(B12_MED_NAME_OPTIONS, b12.last_med_name);
+  const b12Badge = {
+    not_started: { label: "No injection logged", tone: "pending" },
+    not_yet: { label: "Not due yet", tone: "paid" },
+    due: { label: "Due now", tone: "due" },
+    overdue: { label: "Overdue", tone: "overdue" },
+  }[b12.state];
+  const b12Progress = b12.days_since === null ? 0 : Math.min(100, (b12.days_since / b12.window_end_days) * 100);
+  const b12WindowLeft = (b12.window_start_days / b12.window_end_days) * 100;
+
+  const d3Badge = {
+    not_started: { label: "Not started", tone: "pending" },
+    in_course: { label: `Course: dose ${d3.current_dose_count}/${d3.course_doses}`, tone: d3.next_dose_date && d3.next_dose_date < today ? "overdue" : "due" },
+    start_course: { label: "Start new course", tone: "due" },
+    awaiting_test: { label: "Course done, test next", tone: d3.test_due_date && d3.test_due_date <= today ? "overdue" : "paid" },
+    monitoring: { label: "No course needed", tone: d3.test_due_date && d3.test_due_date <= today ? "overdue" : "paid" },
+  }[d3.state];
+  const latestTest = d3.latest_test;
+
+  return (
+    <div className="stack">
+      {error && <p className="habit-error">{error}</p>}
+      <div className="grid two">
+        <Panel title="B12 Injection">
+          <div className="section">
+            <div className="supplement-status">
+              <span className={`gym-status-badge ${b12Badge.tone}`}>{b12Badge.label}</span>
+              {b12.last_date && b12.window_start && b12.window_end ? (
+                <>
+                  <p>Last injection <strong>{withDay(b12.last_date)}</strong> ({b12.days_since} days ago){b12.last_med_name ? `: ${b12.last_med_name}` : ""}</p>
+                  <p>
+                    Next due window <strong>{withDay(b12.window_start)}</strong> to <strong>{withDay(b12.window_end)}</strong>
+                    {b12.state === "not_yet" && <> (opens {relativeDayText(today, b12.window_start)})</>}
+                    {b12.state === "due" && <> ({daysBetween(today, b12.window_end)} days left)</>}
+                    {b12.state === "overdue" && <> ({daysBetween(b12.window_end, today)} days overdue)</>}
+                  </p>
+                  <div className="supplement-bar" aria-label={`Day ${b12.days_since} of ${b12.window_end_days}`}>
+                    <div className="supplement-bar-window" style={{ left: `${b12WindowLeft}%` }} />
+                    <div className={`supplement-bar-fill ${b12.state}`} style={{ width: `${b12Progress}%` }} />
+                  </div>
+                  <div className="supplement-bar-labels">
+                    <span>Day 0</span>
+                    <span>Day {b12.window_start_days}</span>
+                    <span>Day {b12.window_end_days}</span>
+                  </div>
+                </>
+              ) : (
+                <p className="muted">Log your last B12 injection to start tracking. The next one is due every {b12.window_start_days}–{b12.window_end_days} days.</p>
+              )}
+            </div>
+          </div>
+          <form className="section" onSubmit={(event) => logDose(event, "B12")}>
+            <h3>Log B12 injection</h3>
+            <div className="form-grid">
+              <label>Date<input name="med_date" type="date" defaultValue={today} max={today} required /></label>
+              <label>Time<input name="med_time" type="time" defaultValue={currentTime()} /></label>
+              <label>Medicine<select name="med_name" defaultValue={b12.last_med_name ?? b12Names[0]}>{b12Names.map((name) => <option key={name}>{name}</option>)}</select></label>
+            </div>
+            <label>Notes<input name="notes" type="text" placeholder="Optional" /></label>
+            <div className="actions"><button className="button" disabled={busy}>Save B12 injection</button></div>
+          </form>
+          <div className="section">
+            <h3>History</h3>
+            {b12.injections.length ? (
+              <Table
+                headers={["Date", "Medicine", "Gap", ""]}
+                rows={b12.injections.map((dose) => [
+                  withDay(dose.med_date),
+                  dose.med_name,
+                  dose.interval_days === null ? "-" : `${dose.interval_days} days`,
+                  <button className="button mini danger" type="button" disabled={busy} onClick={() => deleteDose(dose)}>Delete</button>,
+                ])}
+              />
+            ) : <p className="muted">No B12 injections logged yet.</p>}
+          </div>
+        </Panel>
+
+        <Panel title="Vitamin D3">
+          <div className="section">
+            <div className="supplement-status">
+              <span className={`gym-status-badge ${d3Badge.tone}`}>{d3Badge.label}</span>
+              {d3.state === "not_started" && <p className="muted">Log a vitamin D test or your first dose. A course is {d3.course_doses} weekly doses, then a retest about 4 months after the last dose.</p>}
+              {(d3.state === "in_course" || d3.state === "start_course") && (
+                <>
+                  <div className="supplement-dots">
+                    {Array.from({ length: d3.course_doses }, (_, index) => (
+                      <span key={index} className={`supplement-dot${index < d3.current_dose_count ? " taken" : ""}`}>{index + 1}</span>
+                    ))}
+                  </div>
+                  {d3.next_dose_date && (
+                    <p>
+                      {d3.state === "start_course" ? "Start dose 1" : `Next dose (${d3.current_dose_count + 1} of ${d3.course_doses})`}: <strong>{withDay(d3.next_dose_date)}</strong> ({relativeDayText(today, d3.next_dose_date)})
+                    </p>
+                  )}
+                </>
+              )}
+              {d3.state === "awaiting_test" && d3.test_due_date && (
+                <p>Course finished on <strong>{withDay(d3.last_dose_date)}</strong>. Vitamin D test due <strong>{withDay(d3.test_due_date)}</strong> ({relativeDayText(today, d3.test_due_date)}).</p>
+              )}
+              {d3.state === "monitoring" && d3.test_due_date && (
+                <p>Next vitamin D test due <strong>{withDay(d3.test_due_date)}</strong> ({relativeDayText(today, d3.test_due_date)}).</p>
+              )}
+              {latestTest && (
+                <p className="muted">
+                  Last test {withDay(latestTest.test_date)}: {latestTest.result_value ?? "-"} {latestTest.result_unit ?? ""}, {latestTest.course_advised ? "course advised" : "no course needed"}
+                </p>
+              )}
+            </div>
+          </div>
+          <form className="section" onSubmit={(event) => logDose(event, "D3")}>
+            <h3>Log D3 dose</h3>
+            <div className="form-grid">
+              <label>Date<input name="med_date" type="date" defaultValue={today} max={today} required /></label>
+              <label>Time<input name="med_time" type="time" defaultValue={currentTime()} /></label>
+            </div>
+            <input type="hidden" name="med_name" value="D3" />
+            <label>Notes<input name="notes" type="text" placeholder="Optional" /></label>
+            <div className="actions"><button className="button" disabled={busy}>Save D3 dose</button></div>
+          </form>
+          <form className="section" onSubmit={logTest}>
+            <h3>Log vitamin D test</h3>
+            <div className="form-grid">
+              <label>Test date<input name="test_date" type="date" defaultValue={today} max={today} required /></label>
+              <label>Result<input name="result_value" type="number" step="0.1" min={0} placeholder="e.g. 24" /></label>
+              <label>Unit<input name="result_unit" type="text" defaultValue="ng/mL" /></label>
+            </div>
+            <label className="checkbox-label"><input name="course_advised" type="checkbox" defaultChecked /> <span>Doctor advised a new {d3.course_doses}-week course</span></label>
+            <label>Notes<input name="notes" type="text" placeholder="Optional" /></label>
+            <div className="actions"><button className="button" disabled={busy}>Save test</button></div>
+          </form>
+        </Panel>
+      </div>
+
+      <div className="grid two">
+        <Panel title="D3 Courses">
+          <div className="section">
+            {d3.courses.length ? d3.courses.map((course) => (
+              <div className="log-category-group" key={course.course_number}>
+                <h3>
+                  Course {course.course_number}: {withDay(course.start_date)} to {withDay(course.end_date)}{" "}
+                  <span className={`gym-status-badge ${course.complete ? "paid" : "pending"}`}>{course.dose_count}/{d3.course_doses}</span>
+                </h3>
+                <Table
+                  headers={["Dose", "Date", "Gap", ""]}
+                  rows={course.doses.map((dose, index) => [
+                    index + 1,
+                    withDay(dose.med_date),
+                    dose.interval_days === null ? "-" : `${dose.interval_days} days`,
+                    <button className="button mini danger" type="button" disabled={busy} onClick={() => deleteDose(dose)}>Delete</button>,
+                  ])}
+                />
+              </div>
+            )) : <p className="muted">No D3 doses logged yet.</p>}
+          </div>
+        </Panel>
+        <Panel title="Vitamin D Tests">
+          <div className="section">
+            {d3.tests.length ? (
+              <Table
+                headers={["Date", "Result", "Course advised", "Notes", ""]}
+                rows={d3.tests.map((test) => [
+                  withDay(test.test_date),
+                  test.result_value === null ? "-" : `${test.result_value} ${test.result_unit ?? ""}`,
+                  test.course_advised ? "Yes" : "No",
+                  test.notes ?? "-",
+                  <button className="button mini danger" type="button" disabled={busy} onClick={() => deleteTest(test)}>Delete</button>,
+                ])}
+              />
+            ) : <p className="muted">No vitamin D tests logged yet.</p>}
+          </div>
+        </Panel>
+      </div>
     </div>
   );
 }

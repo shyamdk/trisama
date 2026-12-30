@@ -299,6 +299,52 @@ export type HabitStreak = {
   last_slip: string | null;
 };
 
+export type SupplementDose = {
+  id: number;
+  med_date: string;
+  med_time: string | null;
+  med_name: string;
+  notes: string | null;
+  interval_days: number | null;
+};
+
+export type SupplementTest = {
+  id: number;
+  user_id: number;
+  supplement: "d3" | "b12";
+  test_date: string;
+  result_value: number | null;
+  result_unit: string | null;
+  course_advised: boolean;
+  notes: string | null;
+};
+
+export type SupplementStatus = {
+  today: string;
+  b12: {
+    state: "not_started" | "not_yet" | "due" | "overdue";
+    last_date: string | null;
+    last_med_name: string | null;
+    days_since: number | null;
+    window_start: string | null;
+    window_end: string | null;
+    window_start_days: number;
+    window_end_days: number;
+    injections: SupplementDose[];
+  };
+  d3: {
+    state: "not_started" | "in_course" | "start_course" | "awaiting_test" | "monitoring";
+    course_doses: number;
+    current_dose_count: number;
+    next_dose_date: string | null;
+    test_due_date: string | null;
+    last_dose_date: string | null;
+    latest_test: SupplementTest | null;
+    courses: { course_number: number; start_date: string; end_date: string; dose_count: number; complete: boolean; doses: SupplementDose[] }[];
+    tests: SupplementTest[];
+  };
+};
+
 export type DropdownOption = {
   id: number;
   dropdown_key: string;

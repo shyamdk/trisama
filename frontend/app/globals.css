@@ -630,6 +630,89 @@ textarea {
   font-weight: 600;
 }
 
+.gym-status-badge.overdue {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.supplement-status {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.supplement-status p {
+  margin: 0;
+}
+
+.supplement-bar {
+  position: relative;
+  width: 100%;
+  height: 12px;
+  border-radius: 999px;
+  background: #eef2f6;
+  overflow: hidden;
+}
+
+.supplement-bar-window {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  background: #fde68a;
+}
+
+.supplement-bar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--accent);
+  opacity: 0.85;
+}
+
+.supplement-bar-fill.due {
+  background: #d97706;
+}
+
+.supplement-bar-fill.overdue {
+  background: #dc2626;
+}
+
+.supplement-bar-labels {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.supplement-dots {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.supplement-dot {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  border: 2px solid var(--line);
+  color: var(--muted);
+  background: #fff;
+}
+
+.supplement-dot.taken {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #fff;
+}
+
 .gym-comment-input {
   width: 100%;
 }

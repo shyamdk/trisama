@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .database import Base, SessionLocal, engine, get_db
 from .food_ai import apply_food_enrichment, enrich_food_log, food_analysis_for_form, load_dotenv
 from .gym_pdf import build_gym_attendance_pdf
-from .models import AuthSession, Challenge, DailyCheckIn, DailyChecklistItem, DropdownOption, ExpenseLog, FinanceSnapshot, FoodLog, GymAttendance, GymFeePayment, HabitLog, HabitTrackerDay, HabitTrackerSettings, HealthMetric, MedLog, RecurringTask, Reminder, TodoTask, TradeJournalEntry, UserProfile
+from .models import AuthSession, Challenge, DailyCheckIn, DailyChecklistItem, DropdownOption, ExpenseLog, FinanceSnapshot, FoodLog, GymAttendance, GymFeePayment, HabitLog, HabitTrackerDay, HabitTrackerSettings, HealthMetric, MedLog, RecurringTask, Reminder, SupplementTest, TodoTask, TradeJournalEntry, UserProfile
 from .telegram_notify import send_telegram_message
 from .trade_ai import distill_trade_lessons
 from .schemas import (
@@ -67,6 +67,9 @@ from .schemas import (
     RecurringTaskCreate,
     RecurringTaskOut,
     ResetPasswordRequest,
+    SupplementStatusOut,
+    SupplementTestCreate,
+    SupplementTestOut,
     TodoTaskCreate,
     TodoTaskOut,
     TradeJournalEntryCreate,
@@ -81,6 +84,9 @@ from .scoring import build_coach_brief, calculate_category_scores, calculate_lif
 app = FastAPI(title="PLOS API", version="0.1.0")
 scheduler = BackgroundScheduler()
 CRITICAL_TASK_CATEGORY = "Critical"
+# The To-Do module is archived pending a redesign: its tab is hidden and the hourly
+# Telegram digest of critical tasks is paused. Task data and endpoints are kept.
+TODO_MODULE_ARCHIVED = True
 CRITICAL_TASK_REMINDER_TIMEZONE = "Asia/Kolkata"
 GYM_MEMBERS = ["bhumika", "shyam", "laya"]
 GYM_MEMBER_LABELS = {"bhumika": "Bhumika", "shyam": "Shyam", "laya": "Laya"}
@@ -93,11 +99,11 @@ DEFAULT_USER_ID = 1
 DEFAULT_ADMIN_EMAIL = os.getenv("PLOS_DEFAULT_ADMIN_EMAIL")
 DEFAULT_ADMIN_PASSWORD = os.getenv("PLOS_DEFAULT_ADMIN_PASSWORD")
 SESSION_DAYS = 7
-DEFAULT_ENABLED_MODULE_KEYS = ["health", "food", "exercise", "sleep", "career", "bad_habits", "reminders", "journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker"]
-NEW_MODULE_KEYS = {"journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker"}
+DEFAULT_ENABLED_MODULE_KEYS = ["health", "food", "exercise", "sleep", "career", "bad_habits", "reminders", "journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker", "supplements"]
+NEW_MODULE_KEYS = {"journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker", "supplements"}
 REMOVED_MODULE_KEYS = {"social", "finance"}
 DEFAULT_ENABLED_MODULES = json.dumps(DEFAULT_ENABLED_MODULE_KEYS)
-UserOwnedModel = TypeVar("UserOwnedModel", DailyCheckIn, DailyChecklistItem, HealthMetric, HabitLog, FoodLog, FinanceSnapshot, ExpenseLog, MedLog, Reminder, Challenge, TradeJournalEntry, TodoTask, RecurringTask, GymAttendance, GymFeePayment, HabitTrackerDay, HabitTrackerSettings)
+UserOwnedModel = TypeVar("UserOwnedModel", DailyCheckIn, DailyChecklistItem, HealthMetric, HabitLog, FoodLog, FinanceSnapshot, ExpenseLog, MedLog, Reminder, Challenge, TradeJournalEntry, TodoTask, RecurringTask, GymAttendance, GymFeePayment, HabitTrackerDay, HabitTrackerSettings, SupplementTest)
 DEFAULT_DAILY_CHECKLIST = [
     ("body_metrics", "Weight / body metrics"),
     ("bp", "BP check-in"),
@@ -184,6 +190,14 @@ D3_MED_NAMES = {"D3"}
 B12_MED_NAMES = {"B12", "Renerve Injection 100mg"}
 D3_REMINDER_TITLE = "Take D3"
 B12_REMINDER_TITLE = "Take B12 injection"
+D3_TEST_REMINDER_TITLE = "Vitamin D blood test"
+B12_WINDOW_START_DAYS = 45
+B12_WINDOW_END_DAYS = 60
+D3_COURSE_DOSES = 6
+D3_DOSE_INTERVAL_DAYS = 7
+# A gap longer than this between two D3 doses means the second one starts a new course.
+D3_COURSE_GAP_DAYS = 28
+D3_RETEST_MONTHS = 4
 
 DEFAULT_CORS_ORIGINS = [
     "http://localhost:3000",
@@ -242,6 +256,8 @@ def run_critical_task_reminders_job() -> None:
 
 
 def send_critical_task_reminders(db: Session) -> None:
+    if TODO_MODULE_ARCHIVED:
+        return
     load_dotenv()
     if os.getenv("TELEGRAM_REMINDERS_ENABLED", "true").strip().lower() == "false":
         return
@@ -447,66 +463,174 @@ def ensure_supplement_reminders(db: Session) -> None:
 
 def sync_supplement_reminders(db: Session, user_id: int) -> None:
     today = date.today()
-    latest_d3 = latest_med_date(db, user_id, D3_MED_NAMES)
-    latest_b12 = latest_med_date(db, user_id, B12_MED_NAMES)
+    b12 = compute_b12_status(db, user_id, today)
+    d3 = compute_d3_status(db, user_id, today)
 
-    if latest_d3 or supplement_reminder_exists(db, user_id, D3_REMINDER_TITLE):
-        d3_due_date = next_weekly_due_date(latest_d3, today)
-        upsert_supplement_reminder(
-            db,
-            user_id=user_id,
-            title=D3_REMINDER_TITLE,
-            due_date=d3_due_date,
-            cadence="weekly on Saturday",
-            notes="Take D3 every Saturday. Log a D3 med entry after taking it so the next reminder moves forward.",
-            today=today,
-        )
-
-    if latest_b12:
-        b12_due_date = add_months(latest_b12, 2)
+    if b12["last_date"]:
         upsert_supplement_reminder(
             db,
             user_id=user_id,
             title=B12_REMINDER_TITLE,
-            due_date=b12_due_date,
-            cadence="every 2 months from last injection",
-            notes=f"Last B12 injection logged on {latest_b12.isoformat()}. Log each B12 injection so this due date stays accurate.",
+            due_date=b12["window_start"],
+            cadence=f"every {B12_WINDOW_START_DAYS}-{B12_WINDOW_END_DAYS} days",
+            notes=(
+                f"Last B12 injection on {b12['last_date'].isoformat()}. "
+                f"Due window {b12['window_start'].isoformat()} to {b12['window_end'].isoformat()}."
+            ),
+            today=today,
+        )
+
+    if d3["state"] in {"in_course", "start_course"}:
+        dose_number = d3["current_dose_count"] + 1 if d3["state"] == "in_course" else 1
+        upsert_supplement_reminder(
+            db,
+            user_id=user_id,
+            title=D3_REMINDER_TITLE,
+            due_date=d3["next_dose_date"],
+            cadence=f"weekly, {D3_COURSE_DOSES}-week course",
+            notes=f"D3 dose {dose_number} of {D3_COURSE_DOSES}. Log each dose so the next one moves forward.",
+            today=today,
+        )
+        complete_supplement_reminder(db, user_id, D3_TEST_REMINDER_TITLE)
+    elif d3["state"] in {"awaiting_test", "monitoring"}:
+        complete_supplement_reminder(db, user_id, D3_REMINDER_TITLE, notes="D3 course complete. Next step: vitamin D blood test.")
+        basis = "last D3 dose" if d3["state"] == "awaiting_test" else "last vitamin D test"
+        upsert_supplement_reminder(
+            db,
+            user_id=user_id,
+            title=D3_TEST_REMINDER_TITLE,
+            due_date=d3["test_due_date"],
+            cadence=f"{D3_RETEST_MONTHS} months after {basis}",
+            notes="Get vitamin D tested and log the result in the B12 & D3 tab to decide on the next course.",
             today=today,
         )
 
 
-def latest_med_date(db: Session, user_id: int, med_names: set[str]) -> date | None:
-    row = (
+def complete_supplement_reminder(db: Session, user_id: int, title: str, notes: str | None = None) -> None:
+    reminder = user_query(db, Reminder, user_id).filter(Reminder.title == title).first()
+    if reminder and not reminder.completed:
+        reminder.completed = True
+        if notes:
+            reminder.notes = notes
+
+
+def supplement_doses(db: Session, user_id: int, med_names: set[str]) -> list[MedLog]:
+    return (
         user_query(db, MedLog, user_id)
         .filter(MedLog.med_name.in_(med_names))
-        .order_by(desc(MedLog.med_date), desc(MedLog.created_at))
-        .first()
+        .order_by(MedLog.med_date, MedLog.med_time, MedLog.created_at)
+        .all()
     )
-    return row.med_date if row else None
 
 
-def supplement_reminder_exists(db: Session, user_id: int, title: str) -> bool:
-    return user_query(db, Reminder, user_id).filter(Reminder.title == title).first() is not None
+def dose_out(row: MedLog, previous: MedLog | None) -> dict:
+    return {
+        "id": row.id,
+        "med_date": row.med_date,
+        "med_time": row.med_time,
+        "med_name": row.med_name,
+        "notes": row.notes,
+        "interval_days": (row.med_date - previous.med_date).days if previous else None,
+    }
 
 
-def next_weekly_due_date(latest_taken: date | None, today: date) -> date:
-    if not latest_taken:
-        return next_saturday_on_or_after(today)
-    due_date = next_saturday_after(latest_taken)
-    while due_date < today:
-        due_date += timedelta(days=7)
-    return due_date
+def compute_b12_status(db: Session, user_id: int, today: date) -> dict:
+    rows = supplement_doses(db, user_id, B12_MED_NAMES)
+    injections = [dose_out(row, rows[index - 1] if index else None) for index, row in enumerate(rows)]
+    result = {
+        "state": "not_started",
+        "last_date": None,
+        "last_med_name": None,
+        "days_since": None,
+        "window_start": None,
+        "window_end": None,
+        "window_start_days": B12_WINDOW_START_DAYS,
+        "window_end_days": B12_WINDOW_END_DAYS,
+        "injections": list(reversed(injections)),
+    }
+    if not rows:
+        return result
+    last = rows[-1]
+    window_start = last.med_date + timedelta(days=B12_WINDOW_START_DAYS)
+    window_end = last.med_date + timedelta(days=B12_WINDOW_END_DAYS)
+    state = "not_yet" if today < window_start else "due" if today <= window_end else "overdue"
+    result.update(
+        state=state,
+        last_date=last.med_date,
+        last_med_name=last.med_name,
+        days_since=(today - last.med_date).days,
+        window_start=window_start,
+        window_end=window_end,
+    )
+    return result
 
 
-def next_saturday_on_or_after(value: date) -> date:
-    return value + timedelta(days=(5 - value.weekday()) % 7)
+def compute_d3_status(db: Session, user_id: int, today: date) -> dict:
+    doses = supplement_doses(db, user_id, D3_MED_NAMES)
+    tests = (
+        user_query(db, SupplementTest, user_id)
+        .filter(SupplementTest.supplement == "d3")
+        .order_by(SupplementTest.test_date, SupplementTest.id)
+        .all()
+    )
 
+    # Group doses into courses: a new course starts after a long gap, or when a test
+    # was taken between the previous dose and this one.
+    groups: list[list[MedLog]] = []
+    for dose in doses:
+        if groups:
+            previous = groups[-1][-1]
+            gap = (dose.med_date - previous.med_date).days
+            tested_between = any(previous.med_date < test.test_date <= dose.med_date for test in tests)
+            if gap <= D3_COURSE_GAP_DAYS and not tested_between:
+                groups[-1].append(dose)
+                continue
+        groups.append([dose])
 
-def next_saturday_after(value: date) -> date:
-    days_until_saturday = (5 - value.weekday()) % 7
-    if days_until_saturday == 0:
-        days_until_saturday = 7
-    return value + timedelta(days=days_until_saturday)
+    courses = [
+        {
+            "course_number": index + 1,
+            "start_date": group[0].med_date,
+            "end_date": group[-1].med_date,
+            "dose_count": len(group),
+            "complete": len(group) >= D3_COURSE_DOSES,
+            "doses": [dose_out(row, group[i - 1] if i else None) for i, row in enumerate(group)],
+        }
+        for index, group in enumerate(groups)
+    ]
+    latest_test = tests[-1] if tests else None
+    last_dose = doses[-1] if doses else None
+    current = groups[-1] if groups else []
+
+    result = {
+        "state": "not_started",
+        "course_doses": D3_COURSE_DOSES,
+        "current_dose_count": 0,
+        "next_dose_date": None,
+        "test_due_date": None,
+        "last_dose_date": last_dose.med_date if last_dose else None,
+        "latest_test": latest_test,
+        "courses": list(reversed(courses)),
+        "tests": list(reversed(tests)),
+    }
+    if latest_test and (not last_dose or latest_test.test_date > last_dose.med_date):
+        if latest_test.course_advised:
+            result.update(state="start_course", next_dose_date=latest_test.test_date)
+        else:
+            result.update(state="monitoring", test_due_date=add_months(latest_test.test_date, D3_RETEST_MONTHS))
+    elif current and len(current) < D3_COURSE_DOSES:
+        result.update(
+            state="in_course",
+            current_dose_count=len(current),
+            next_dose_date=current[-1].med_date + timedelta(days=D3_DOSE_INTERVAL_DAYS),
+        )
+    elif current:
+        result.update(
+            state="awaiting_test",
+            current_dose_count=len(current),
+            test_due_date=add_months(current[-1].med_date, D3_RETEST_MONTHS),
+        )
+    return result
 
 
 def add_months(value: date, months: int) -> date:
@@ -1401,6 +1525,55 @@ def update_med(
 @app.delete("/meds/{med_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_med(med_id: int, user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> None:
     item = get_owned_item(db, MedLog, user_id, med_id, "Med log")
+    db.delete(item)
+    db.flush()
+    sync_supplement_reminders(db, user_id)
+    db.commit()
+
+
+@app.get("/supplements/status", response_model=SupplementStatusOut)
+def get_supplement_status(user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> dict:
+    get_user(db, user_id)
+    today = date.today()
+    return {"today": today, "b12": compute_b12_status(db, user_id, today), "d3": compute_d3_status(db, user_id, today)}
+
+
+@app.get("/supplement-tests", response_model=list[SupplementTestOut])
+def list_supplement_tests(user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> list[SupplementTest]:
+    return user_query(db, SupplementTest, user_id).order_by(desc(SupplementTest.test_date)).all()
+
+
+@app.post("/supplement-tests", response_model=SupplementTestOut)
+def create_supplement_test(payload: SupplementTestCreate, user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> SupplementTest:
+    get_user(db, user_id)
+    item = SupplementTest(**with_user(payload.model_dump(), user_id))
+    db.add(item)
+    db.flush()
+    sync_supplement_reminders(db, user_id)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.patch("/supplement-tests/{test_id}", response_model=SupplementTestOut)
+def update_supplement_test(
+    test_id: int,
+    payload: SupplementTestCreate,
+    user_id: int = Query(DEFAULT_USER_ID),
+    db: Session = Depends(get_db),
+) -> SupplementTest:
+    item = get_owned_item(db, SupplementTest, user_id, test_id, "Supplement test")
+    apply_payload(item, payload.model_dump())
+    db.flush()
+    sync_supplement_reminders(db, user_id)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.delete("/supplement-tests/{test_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_supplement_test(test_id: int, user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> None:
+    item = get_owned_item(db, SupplementTest, user_id, test_id, "Supplement test")
     db.delete(item)
     db.flush()
     sync_supplement_reminders(db, user_id)

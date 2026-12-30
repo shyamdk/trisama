@@ -315,6 +315,21 @@ class HabitTrackerSettings(Base, TimestampMixin):
     steps_daily_increment: Mapped[int] = mapped_column(Integer, default=100)
 
 
+class SupplementTest(Base, TimestampMixin):
+    """A blood test for a supplement (e.g. vitamin D) that decides whether a new course starts."""
+
+    __tablename__ = "supplement_tests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, default=1, index=True)
+    supplement: Mapped[str] = mapped_column(String(40), default="d3", index=True)
+    test_date: Mapped[date] = mapped_column(Date, index=True)
+    result_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    result_unit: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    course_advised: Mapped[bool] = mapped_column(default=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class AuthSession(Base):
     __tablename__ = "auth_sessions"
 
