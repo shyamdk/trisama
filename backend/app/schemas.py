@@ -487,6 +487,34 @@ class SupplementStatusOut(BaseModel):
     d3: D3StatusOut
 
 
+class IdeaNoteCreate(BaseModel):
+    category: str = Field(min_length=1, max_length=80)
+    title: str | None = Field(default=None, max_length=200)
+    idea: str = Field(min_length=1)
+
+    @field_validator("category", "idea")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Cannot be blank")
+        return value
+
+    @field_validator("title")
+    @classmethod
+    def blank_title_is_none(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+
+class IdeaNoteOut(IdeaNoteCreate):
+    id: int
+    user_id: int
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class GymFeePaymentUpdate(BaseModel):
     paid: bool = False
     paid_date: date | None = None

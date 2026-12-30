@@ -17,6 +17,7 @@ import {
   HabitTrackerDay,
   HabitTrackerSettings,
   HealthMetric,
+  IdeaNote,
   LoginResponse,
   MedLog,
   RecurringTask,
@@ -43,7 +44,7 @@ import {
 } from "@/lib/api";
 
 // To-Do is archived (hidden) pending a redesign; its data, API and TodoView are kept.
-const baseTabs = ["Dashboard", "Profile", "Journal", "Health", "Meds", "B12 & D3", "Food", "Exercise", "Sleep", "Career", "Habit Tracker", "Expense Tracker", "T-Journal", "Gym Attendance", "Reminders", "Reports"];
+const baseTabs = ["Dashboard", "Profile", "Journal", "Health", "Meds", "B12 & D3", "Food", "Exercise", "Sleep", "Career", "Habit Tracker", "Expense Tracker", "T-Journal", "Ideas", "Gym Attendance", "Reminders", "Reports"];
 const CHALLENGE_TAB_EMAIL = "shyamdk@gmail.com";
 // Gym Attendance is a shared household log (Bhumika, Shyam, Laya), but only these two
 // accounts actually share Shyam's data (user_id 3). Anyone else with the module enabled
@@ -69,6 +70,7 @@ const moduleOptions = [
   { key: "reminders", label: "Reminders" },
   { key: "journal", label: "Journal" },
   { key: "trade_journal", label: "Trade Journal" },
+  { key: "ideas", label: "Ideas" },
   { key: "gym_attendance", label: "Gym Attendance" },
 ];
 const tabModule: Record<string, string | null> = {
@@ -86,6 +88,7 @@ const tabModule: Record<string, string | null> = {
   "Expense Tracker": "expense_tracker",
   "T-Journal": "trade_journal",
   "To-Do": "todo",
+  Ideas: "ideas",
   "Gym Attendance": "gym_attendance",
   Reminders: "reminders",
   Reports: null,
@@ -104,6 +107,7 @@ const defaultDropdownOptions: Record<string, string[]> = {
   sleep_name: ["Sleep Duration", "Sleep Quality", "Bed Time Consistency"],
   career_name: ["Job Application", "Interview", "Learning Session", "Networking"],
   bad_habit_name: ["Direct Sugar", "Processed Food", "Refined Food", "Smoking", "Alcohol", "Social Media"],
+  idea_category: ["Stand-up Comedy", "Short Film"],
   habit_dont: ["Smoking", "Drinking", "Po"],
   habit_do: [HABIT_STEPS_VALUE, "VSN"],
   expense_type: [
@@ -173,6 +177,7 @@ const dropdownLabels: Record<string, string> = {
   sleep_name: "Sleep item",
   career_name: "Career item",
   bad_habit_name: "Bad habit item",
+  idea_category: "Idea category",
   habit_dont: "Habit Tracker - DON'T",
   habit_do: "Habit Tracker - DO (\"Steps\" = step count)",
   expense_type: "Expense type",
@@ -1142,6 +1147,7 @@ export default function Home() {
       {active === "Expense Tracker" && <ExpenseTrackerView expenses={expenses} dropdownOptions={dropdownOptions} saving={saving} submitExpense={submitExpense} deleteExpense={deleteExpense} />}
       {active === "T-Journal" && <TradeJournalView entries={tradeJournalEntries} insight={tradeLessonsInsight} dropdownOptions={dropdownOptions} saving={saving} submitTradeJournal={submitTradeJournal} deleteTradeJournal={deleteTradeJournal} fetchTradeLessonsInsight={fetchTradeLessonsInsight} />}
       {active === "To-Do" && <TodoView tasks={todoTasks} recurringTasks={recurringTasks} dropdownOptions={dropdownOptions} saving={saving} submitTodoTask={submitTodoTask} deleteTodoTask={deleteTodoTask} completeTodoTask={completeTodoTask} followUpTodoTask={followUpTodoTask} submitRecurringTask={submitRecurringTask} deleteRecurringTask={deleteRecurringTask} />}
+      {active === "Ideas" && <IdeasView userId={user.id} dropdownOptions={dropdownOptions} />}
       {active === "Gym Attendance" && <GymAttendanceView userId={GYM_ATTENDANCE_SHARED_EMAILS.includes(user.email ?? "") ? GYM_ATTENDANCE_OWNER_USER_ID : user.id} />}
       {active === "Reminders" && <ReminderView reminders={reminders} dropdownOptions={dropdownOptions} saving={saving} submitReminder={submitReminder} deleteReminder={deleteReminder} />}
       {active === "Reports" && report && <ReportView report={report} userId={user.id} setReport={setReport} />}
@@ -3692,6 +3698,127 @@ function SupplementsView({ userId, reload }: { userId: number; reload: () => Pro
           </div>
         </Panel>
       </div>
+    </div>
+  );
+}
+
+function IdeasView({ userId, dropdownOptions }: { userId: number; dropdownOptions: DropdownOption[] }) {
+  const [ideas, setIdeas] = useState<IdeaNote[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState<IdeaNote | null>(null);
+  const [filter, setFilter] = useState<string>("All");
+  const [search, setSearch] = useState("");
+  const categories = optionsWithCurrent(dropdownValues(dropdownOptions, "idea_category"), editing?.category);
+  const [lastCategory, setLastCategory] = useState<string | null>(null);
+
+  async function refresh() {
+    try {
+      setIdeas(await apiGet<IdeaNote[]>(userPath("/ideas", userId)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load ideas");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, [userId]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const payload = { category: text(form, "category"), title: text(form, "title"), idea: text(form, "idea") };
+    setBusy(true);
+    setError("");
+    try {
+      if (editing) await apiPatch(userPath(`/ideas/${editing.id}`, userId), payload);
+      else await apiPost(userPath("/ideas", userId), payload);
+      setLastCategory(payload.category);
+      setEditing(null);
+      formElement.reset();
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save idea");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(idea: IdeaNote) {
+    if (!window.confirm(`Delete this idea${idea.title ? ` "${idea.title}"` : ""}?`)) return;
+    setBusy(true);
+    try {
+      await apiDelete(userPath(`/ideas/${idea.id}`, userId));
+      if (editing?.id === idea.id) setEditing(null);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete idea");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const filterOptions = ["All", ...categories, ...Array.from(new Set(ideas.map((idea) => idea.category))).filter((category) => !categories.includes(category))];
+  const query = search.trim().toLowerCase();
+  const visible = ideas.filter((idea) =>
+    (filter === "All" || idea.category === filter) &&
+    (!query || `${idea.title ?? ""} ${idea.idea}`.toLowerCase().includes(query)),
+  );
+  const defaultCategory = editing?.category ?? lastCategory ?? (filter !== "All" ? filter : categories[0]);
+
+  return (
+    <div className="grid two">
+      <Panel title={editing ? "Edit Idea" : "Capture an Idea"}>
+        <form className="section" key={editing?.id ?? `new-${defaultCategory}`} onSubmit={submit}>
+          <div className="form-grid">
+            <label>Category<select name="category" defaultValue={defaultCategory} required>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+            <label>Title<input name="title" type="text" maxLength={200} placeholder="Optional working title" defaultValue={editing?.title ?? ""} /></label>
+          </div>
+          <label>Idea<textarea name="idea" className="idea-textarea" placeholder="Write it down before it's gone..." defaultValue={editing?.idea ?? ""} required /></label>
+          {error && <p className="habit-error">{error}</p>}
+          <div className="actions">
+            <button className="button" disabled={busy}>{editing ? "Update Idea" : "Save Idea"}</button>
+            {editing && <button className="button secondary" type="button" disabled={busy} onClick={() => setEditing(null)}>Cancel Edit</button>}
+          </div>
+        </form>
+      </Panel>
+      <Panel title={`Ideas (${visible.length})`}>
+        <div className="section">
+          <div className="idea-filters">
+            {filterOptions.map((option) => {
+              const count = option === "All" ? ideas.length : ideas.filter((idea) => idea.category === option).length;
+              return (
+                <button key={option} type="button" className={`gym-toggle${filter === option ? " checked" : ""}`} onClick={() => setFilter(option)}>
+                  {option} ({count})
+                </button>
+              );
+            })}
+          </div>
+          <input type="search" className="table-input idea-search" placeholder="Search ideas..." value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
+          {loading ? <p className="muted">Loading...</p> : visible.length ? (
+            <div className="idea-list">
+              {visible.map((idea) => (
+                <article className={`idea-card${editing?.id === idea.id ? " editing" : ""}`} key={idea.id}>
+                  <div className="idea-card-header">
+                    <span className="idea-category">{idea.category}</span>
+                    <span className="muted idea-date">{withDay(formatIsoDate(parseUtcTimestamp(idea.created_at)))}</span>
+                  </div>
+                  {idea.title && <h3 className="idea-title">{idea.title}</h3>}
+                  <p className="idea-text">{idea.idea}</p>
+                  <div className="actions">
+                    <button className="button mini secondary" type="button" disabled={busy} onClick={() => setEditing(idea)}>Edit</button>
+                    <button className="button mini danger" type="button" disabled={busy} onClick={() => remove(idea)}>Delete</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : <p className="muted">{ideas.length ? "No ideas match this filter." : "No ideas yet. Capture your first one."}</p>}
+        </div>
+      </Panel>
     </div>
   );
 }

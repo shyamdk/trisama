@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .database import Base, SessionLocal, engine, get_db
 from .food_ai import apply_food_enrichment, enrich_food_log, food_analysis_for_form, load_dotenv
 from .gym_pdf import build_gym_attendance_pdf
-from .models import AuthSession, Challenge, DailyCheckIn, DailyChecklistItem, DropdownOption, ExpenseLog, FinanceSnapshot, FoodLog, GymAttendance, GymFeePayment, HabitLog, HabitTrackerDay, HabitTrackerSettings, HealthMetric, MedLog, RecurringTask, Reminder, SupplementTest, TodoTask, TradeJournalEntry, UserProfile
+from .models import AuthSession, Challenge, DailyCheckIn, DailyChecklistItem, DropdownOption, ExpenseLog, FinanceSnapshot, FoodLog, GymAttendance, GymFeePayment, HabitLog, HabitTrackerDay, HabitTrackerSettings, HealthMetric, IdeaNote, MedLog, RecurringTask, Reminder, SupplementTest, TodoTask, TradeJournalEntry, UserProfile
 from .telegram_notify import send_telegram_message
 from .trade_ai import distill_trade_lessons
 from .schemas import (
@@ -57,6 +57,8 @@ from .schemas import (
     HabitLogOut,
     HealthMetricCreate,
     HealthMetricOut,
+    IdeaNoteCreate,
+    IdeaNoteOut,
     LoginRequest,
     LoginResponse,
     MedLogCreate,
@@ -99,11 +101,11 @@ DEFAULT_USER_ID = 1
 DEFAULT_ADMIN_EMAIL = os.getenv("PLOS_DEFAULT_ADMIN_EMAIL")
 DEFAULT_ADMIN_PASSWORD = os.getenv("PLOS_DEFAULT_ADMIN_PASSWORD")
 SESSION_DAYS = 7
-DEFAULT_ENABLED_MODULE_KEYS = ["health", "food", "exercise", "sleep", "career", "bad_habits", "reminders", "journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker", "supplements"]
-NEW_MODULE_KEYS = {"journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker", "supplements"}
+DEFAULT_ENABLED_MODULE_KEYS = ["health", "food", "exercise", "sleep", "career", "bad_habits", "reminders", "journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker", "supplements", "ideas"]
+NEW_MODULE_KEYS = {"journal", "expense_tracker", "meds", "trade_journal", "todo", "gym_attendance", "habit_tracker", "supplements", "ideas"}
 REMOVED_MODULE_KEYS = {"social", "finance"}
 DEFAULT_ENABLED_MODULES = json.dumps(DEFAULT_ENABLED_MODULE_KEYS)
-UserOwnedModel = TypeVar("UserOwnedModel", DailyCheckIn, DailyChecklistItem, HealthMetric, HabitLog, FoodLog, FinanceSnapshot, ExpenseLog, MedLog, Reminder, Challenge, TradeJournalEntry, TodoTask, RecurringTask, GymAttendance, GymFeePayment, HabitTrackerDay, HabitTrackerSettings, SupplementTest)
+UserOwnedModel = TypeVar("UserOwnedModel", DailyCheckIn, DailyChecklistItem, HealthMetric, HabitLog, FoodLog, FinanceSnapshot, ExpenseLog, MedLog, Reminder, Challenge, TradeJournalEntry, TodoTask, RecurringTask, GymAttendance, GymFeePayment, HabitTrackerDay, HabitTrackerSettings, SupplementTest, IdeaNote)
 DEFAULT_DAILY_CHECKLIST = [
     ("body_metrics", "Weight / body metrics"),
     ("bp", "BP check-in"),
@@ -127,6 +129,7 @@ DEFAULT_DROPDOWN_OPTIONS = {
     "sleep_name": ["Sleep Duration", "Sleep Quality", "Bed Time Consistency"],
     "career_name": ["Job Application", "Interview", "Learning Session", "Networking"],
     "bad_habit_name": ["Direct Sugar", "Processed Food", "Refined Food", "Smoking", "Alcohol", "Social Media"],
+    "idea_category": ["Stand-up Comedy", "Short Film"],
     "habit_dont": ["Smoking", "Drinking", "Po"],
     "habit_do": [HABIT_STEPS_VALUE, "VSN"],
     "expense_type": [
@@ -1528,6 +1531,37 @@ def delete_med(med_id: int, user_id: int = Query(DEFAULT_USER_ID), db: Session =
     db.delete(item)
     db.flush()
     sync_supplement_reminders(db, user_id)
+    db.commit()
+
+
+@app.get("/ideas", response_model=list[IdeaNoteOut])
+def list_ideas(user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> list[IdeaNote]:
+    return user_query(db, IdeaNote, user_id).order_by(desc(IdeaNote.created_at)).all()
+
+
+@app.post("/ideas", response_model=IdeaNoteOut)
+def create_idea(payload: IdeaNoteCreate, user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> IdeaNote:
+    get_user(db, user_id)
+    item = IdeaNote(**with_user(payload.model_dump(), user_id))
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.patch("/ideas/{idea_id}", response_model=IdeaNoteOut)
+def update_idea(idea_id: int, payload: IdeaNoteCreate, user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> IdeaNote:
+    item = get_owned_item(db, IdeaNote, user_id, idea_id, "Idea")
+    apply_payload(item, payload.model_dump())
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.delete("/ideas/{idea_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_idea(idea_id: int, user_id: int = Query(DEFAULT_USER_ID), db: Session = Depends(get_db)) -> None:
+    item = get_owned_item(db, IdeaNote, user_id, idea_id, "Idea")
+    db.delete(item)
     db.commit()
 
 

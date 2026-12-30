@@ -713,6 +713,70 @@ textarea {
   color: #fff;
 }
 
+.idea-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.idea-search {
+  width: 100%;
+}
+
+.idea-textarea {
+  min-height: 180px;
+}
+
+.idea-list {
+  display: grid;
+  gap: 10px;
+}
+
+.idea-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  background: #fff;
+  display: grid;
+  gap: 6px;
+}
+
+.idea-card.editing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.15);
+}
+
+.idea-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.idea-category {
+  background: #ede9fe;
+  color: #5b21b6;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.idea-date {
+  font-size: 12px;
+}
+
+.idea-title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.idea-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .gym-comment-input {
   width: 100%;
 }

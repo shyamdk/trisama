@@ -330,6 +330,16 @@ class SupplementTest(Base, TimestampMixin):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class IdeaNote(Base, TimestampMixin):
+    __tablename__ = "idea_notes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, default=1, index=True)
+    category: Mapped[str] = mapped_column(String(80), index=True)
+    title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    idea: Mapped[str] = mapped_column(Text)
+
+
 class AuthSession(Base):
     __tablename__ = "auth_sessions"
 

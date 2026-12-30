@@ -345,6 +345,16 @@ export type SupplementStatus = {
   };
 };
 
+export type IdeaNote = {
+  id: number;
+  user_id: number;
+  category: string;
+  title: string | null;
+  idea: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type DropdownOption = {
   id: number;
   dropdown_key: string;
