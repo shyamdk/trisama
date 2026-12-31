@@ -414,6 +414,13 @@ class HabitStreakOut(BaseModel):
     current_streak: int
     best_streak: int
     last_slip: date | None = None
+    # Steps only: rolling 7-day averages over the days that have a step count logged.
+    week_avg: int | None = None
+    week_target_avg: int | None = None
+    week_days_logged: int = 0
+    prev_week_avg: int | None = None
+    prev_week_target_avg: int | None = None
+    prev_week_days_logged: int = 0
 
 
 class SupplementTestCreate(BaseModel):

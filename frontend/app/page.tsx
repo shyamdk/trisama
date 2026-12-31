@@ -3304,18 +3304,37 @@ function HabitTrackerView({ userId, dropdownOptions }: { userId: number; dropdow
               );
             })}
           </div>
-          <h3 className="habit-section-title">DOs: streak</h3>
+          <h3 className="habit-section-title">DOs</h3>
           <div className="gym-summary-grid">
             {doHabits.map((habit) => {
               const streak = streakByHabit.get(habit);
+              if (isStepsHabit(habit)) {
+                const weekAvg = streak?.week_avg ?? null;
+                const weekTarget = streak?.week_target_avg ?? null;
+                const tone = weekAvg === null || weekTarget === null ? "" : weekAvg >= weekTarget ? " met" : " short";
+                const trend = weekAvg !== null && streak?.prev_week_avg != null ? weekAvg - streak.prev_week_avg : null;
+                return (
+                  <div className={`gym-summary-tile steps-tile${tone}`} key={habit}>
+                    <span className="gym-summary-label">{habit}: 7-day average</span>
+                    <strong className="gym-summary-value">{weekAvg?.toLocaleString() ?? "-"}</strong>
+                    <span className="gym-summary-caption">
+                      target avg {weekTarget?.toLocaleString() ?? "-"}
+                      {weekAvg !== null && weekTarget !== null && ` (${weekAvg >= weekTarget ? "+" : ""}${(weekAvg - weekTarget).toLocaleString()})`}
+                    </span>
+                    <span className="gym-summary-caption">{streak?.week_days_logged ?? 0} of 7 days logged</span>
+                    <span className="gym-summary-caption">
+                      prev 7 days {streak?.prev_week_avg?.toLocaleString() ?? "-"}
+                      {trend !== null && ` (${trend >= 0 ? "▲" : "▼"} ${Math.abs(trend).toLocaleString()})`}
+                    </span>
+                    {todayTarget !== null && <span className="gym-summary-caption">today {todaySteps?.toLocaleString() ?? "-"} / {todayTarget.toLocaleString()}</span>}
+                  </div>
+                );
+              }
               return (
                 <div className="gym-summary-tile" key={habit}>
                   <span className="gym-summary-label">{habit}</span>
                   <strong className="gym-summary-value">{streak?.current_streak ?? 0}</strong>
-                  <span className="gym-summary-caption">best {streak?.best_streak ?? 0}</span>
-                  {isStepsHabit(habit) && todayTarget !== null && (
-                    <span className="gym-summary-caption">today {todaySteps?.toLocaleString() ?? "-"} / {todayTarget.toLocaleString()}</span>
-                  )}
+                  <span className="gym-summary-caption">day streak · best {streak?.best_streak ?? 0}</span>
                 </div>
               );
             })}

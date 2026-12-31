@@ -2075,8 +2075,29 @@ def read_habit_tracker_streaks(user_id: int = Query(DEFAULT_USER_ID), db: Sessio
             met = {d: statuses.get(habit) == "done" for d, statuses, _steps in parsed if habit in statuses}
             kind = "do"
         current, best = habit_streaks(met, today)
-        result.append({"habit": habit, "kind": kind, "current_streak": current, "best_streak": best, "last_slip": None})
+        entry = {"habit": habit, "kind": kind, "current_streak": current, "best_streak": best, "last_slip": None}
+        if kind == "steps":
+            steps_by_date = {d: steps for d, _statuses, steps in parsed if steps is not None}
+            week = steps_window_average(steps_by_date, settings, today - timedelta(days=6), today)
+            previous_week = steps_window_average(steps_by_date, settings, today - timedelta(days=13), today - timedelta(days=7))
+            entry.update(
+                week_avg=week[0], week_target_avg=week[1], week_days_logged=week[2],
+                prev_week_avg=previous_week[0], prev_week_target_avg=previous_week[1], prev_week_days_logged=previous_week[2],
+            )
+        result.append(entry)
     return result
+
+
+def steps_window_average(
+    steps_by_date: dict[date, int], settings: HabitTrackerSettings, start: date, end: date
+) -> tuple[int | None, int | None, int]:
+    """Average steps and average target over the logged days in [start, end]; unlogged days are skipped."""
+    logged = [(d, steps) for d, steps in steps_by_date.items() if start <= d <= end]
+    if not logged:
+        return None, None, 0
+    average = round(sum(steps for _d, steps in logged) / len(logged))
+    target_average = round(sum(steps_target_for(settings, d) for d, _steps in logged) / len(logged))
+    return average, target_average, len(logged)
 
 
 def compute_gym_cycles(db: Session, user_id: int) -> dict[str, list[dict]]:

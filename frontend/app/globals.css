@@ -590,6 +590,16 @@ textarea {
   font-size: 13px;
 }
 
+.gym-summary-tile.steps-tile.met {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+
+.gym-summary-tile.steps-tile.short {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
 .habit-steps {
   display: grid;
   gap: 4px;

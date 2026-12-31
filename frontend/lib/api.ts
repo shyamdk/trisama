@@ -297,6 +297,12 @@ export type HabitStreak = {
   current_streak: number;
   best_streak: number;
   last_slip: string | null;
+  week_avg: number | null;
+  week_target_avg: number | null;
+  week_days_logged: number;
+  prev_week_avg: number | null;
+  prev_week_target_avg: number | null;
+  prev_week_days_logged: number;
 };
 
 export type SupplementDose = {
